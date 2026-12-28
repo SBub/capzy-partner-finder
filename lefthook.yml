@@ -1,0 +1,20 @@
+# The fast checks of the gate, before a commit. Not switched on by itself (package.json switches
+# off lefthook's own install step): run `yarn lefthook install` once to add the git hook, and
+# `yarn lefthook uninstall` to remove it. The slow steps (tests, build) stay in `yarn ci` and in
+# .github/workflows/ci.yml.
+pre-commit:
+  parallel: true
+  commands:
+    format:
+      glob: "*.{ts,tsx,js,jsx,mjs,json,md,css,yml,yaml}"
+      run: yarn prettier --write --ignore-unknown {staged_files}
+      stage_fixed: true
+    lint:
+      glob: "*.{ts,tsx,js,jsx,mjs}"
+      run: yarn lint
+    typecheck:
+      glob: "*.{ts,tsx}"
+      run: yarn typecheck
+    em-dash:
+      # House rule: no em-dash in any file (scripts/check-no-em-dash.sh).
+      run: yarn check:em-dash

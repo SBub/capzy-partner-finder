@@ -1,0 +1,16 @@
+node_modules
+.next
+.env*
+!.env.example
+.vercel
+.DS_Store
+next-env.d.ts
+*.tsbuildinfo
+coverage
+supabase/.temp
+supabase/.branches
+
+.yarn/*
+!.yarn/releases
+.pnp.*
+.vitest

@@ -1,0 +1,55 @@
+{
+  "name": "capzy-partner-finder",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:em-dash": "bash scripts/check-no-em-dash.sh",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:coverage": "vitest run --project unit --coverage",
+    "test:db": "vitest run --project db",
+    "test:audit": "vitest run --project db tests/audit",
+    "test:pgtap": "bash scripts/pgtap-scratch.sh",
+    "test:purge": "bash scripts/test-purge.sh",
+    "typecheck": "tsc --noEmit",
+    "ci": "yarn check:em-dash && yarn lint && yarn format:check && yarn typecheck && yarn test:unit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "next": "16.5.3",
+    "posthog-js": "^1.467.13",
+    "posthog-node": "^6.13.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20.19.43",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.3",
+    "eslint-config-prettier": "^10.2.0",
+    "lefthook": "^2.3.3",
+    "prettier": "^3.10.3",
+    "tailwindcss": "4.3.3",
+    "tsx": "^4.23.16",
+    "typescript": "^5",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "yarn@4.6.0",
+  "dependenciesMeta": {
+    "lefthook": {
+      "built": false
+    }
+  }
+}
