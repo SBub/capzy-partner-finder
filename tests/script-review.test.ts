@@ -98,7 +98,8 @@ async function render(open: ProposalView[], waiting: ProposalView[]) {
   return {
     headings: [...html.matchAll(/<h2[^>]*>([^<]*)/g)].map((match) => match[1]),
     page,
-    dialog: rest.split("</dialog>")[0],
+    // No Promote button, no dialog.
+    dialog: rest?.split("</dialog>")[0] ?? "",
     promote: page.match(/<button[^>]*>Promote to version \d+/)?.[0] ?? "",
   };
 }
@@ -118,22 +119,64 @@ describe("the Script page", () => {
       "Script in use: version 2",
     ]);
     expect(shown.promote).toContain("Promote to version 3");
-    expect(shown.promote).not.toContain('disabled=""');
     expect(shown.page).toContain("approved by TEST Lead, 5 Mar 2030");
   });
 
-  it("lists in the dialog the lines that will be added, in script order, and what stays undecided", async () => {
-    const { dialog } = await render([suggestion("undecided", "open", "offer")], waiting);
+  it("lists in the dialog the lines that will be added, in script order", async () => {
+    const { dialog } = await render([], waiting);
     const places = ["TEST words of first.", "TEST words of second."].map((text) =>
       dialog.indexOf(text),
     );
     expect(places[0]).toBeGreaterThan(0);
     expect(places[1]).toBeGreaterThan(places[0]);
-    expect(dialog).not.toContain("TEST words of undecided.");
-    expect(dialog).toContain("1 undecided suggestion stays under To decide.");
+    expect(dialog).not.toContain("undecided");
     expect(dialog).toContain(
       "Calls started after this use version 3. Calls already started keep theirs.",
     );
+  });
+
+  it("cannot promote while something is undecided, and says beside the button how many are left", async () => {
+    const two = [suggestion("one", "open", "offer"), suggestion("two", "open", "trust")];
+    const shown = await render(two, waiting);
+    expect(shown.promote).toContain('disabled=""');
+    const describedBy = shown.promote.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(describedBy).toBeTruthy();
+    expect(shown.page).toMatch(
+      new RegExp(
+        `<p id="${describedBy}"[^>]*>Decide the 2 remaining suggestions to promote\\.</p>`,
+      ),
+    );
+
+    const last = await render(two.slice(1), waiting);
+    expect(last.promote).toContain('disabled=""');
+    expect(last.page).toContain("Decide the 1 remaining suggestion to promote.");
+  });
+
+  it("counts a suggestion without wording as undecided", async () => {
+    const without = suggestion("no-words", "open", "offer", {
+      wordingSource: "needs_capzy",
+      addedLines: [],
+    });
+    const shown = await render([without], waiting);
+    expect(shown.promote).toContain('disabled=""');
+    expect(shown.page).toContain("Decide the 1 remaining suggestion to promote.");
+  });
+
+  it("can promote once nothing is left to decide and something waits", async () => {
+    const shown = await render([], waiting);
+    expect(shown.promote).toContain("Promote to version 3");
+    expect(shown.promote).not.toContain('disabled=""');
+    expect(shown.promote).not.toContain("aria-describedby");
+    expect(shown.page).not.toContain("remaining suggestion");
+  });
+
+  it("has no Promote button when nothing is open and nothing waits", async () => {
+    const shown = await render([], []);
+    expect(shown.headings).toContain("Approved, waiting to be promoted (0)");
+    expect(shown.page).toContain("Nothing is waiting.");
+    expect(shown.page).not.toContain("Approve a suggestion first.");
+    expect(shown.page).not.toContain("Promote to version");
+    expect(shown.dialog).toBe("");
   });
 
   it("cannot promote while nothing waits, and says what to do first", async () => {
@@ -141,6 +184,7 @@ describe("the Script page", () => {
     expect(shown.headings).toContain("Approved, waiting to be promoted (0)");
     expect(shown.page).toContain("Nothing is waiting. Approve a suggestion first.");
     expect(shown.promote).toContain('disabled=""');
+    expect(shown.page).toContain("Decide the 1 remaining suggestion to promote.");
   });
 
   it("says on which version a carried suggestion was raised", async () => {

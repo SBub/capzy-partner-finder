@@ -11,6 +11,7 @@ import {
 import { track } from "@/lib/analytics/client";
 import type { Doubt } from "@/lib/contracts";
 import type { ProposalView } from "@/lib/learning/proposals";
+import { undecidedText } from "@/lib/learning/settings";
 import { Button } from "./Button";
 import { safeUrl } from "./Facts";
 import { displayActor } from "@/lib/auth/actor-name";
@@ -339,6 +340,8 @@ function Waiting({
 /**
  * The one button that changes the script: it puts every approved suggestion into one new version. The dialog
  * shows first what is added and where. What is sent is what is shown, and the database compares it with what waits.
+ * While a suggestion is undecided the button is off and the line beside it says how many are left; the database
+ * refuses too.
  */
 function Promote({
   version,
@@ -357,6 +360,7 @@ function Promote({
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const next = version + 1;
+  const blocked = openCount > 0 || waiting.length === 0;
 
   // Script order already; suggestions for one step stand under one heading.
   const steps: { id: string; where: string; lines: string[] }[] = [];
@@ -382,7 +386,8 @@ function Promote({
         });
         // Nothing the lead can do in the dialog helps when the list or the script is a different one now.
         const outdated =
-          !result.ok && ["approvals_changed", "script_changed"].includes(result.error);
+          !result.ok &&
+          ["approvals_changed", "script_changed", "suggestions_undecided"].includes(result.error);
         if (!result.ok && !outdated) return setError(result.message);
         dialog.current?.close();
         onDone(result.ok ? promotedMessage(result) : result.message, !result.ok);
@@ -398,18 +403,26 @@ function Promote({
 
   return (
     <>
-      <Button
-        variant="primary"
-        size="md"
-        disabled={waiting.length === 0}
-        aria-haspopup="dialog"
-        onClick={() => {
-          setError(null);
-          dialog.current?.showModal();
-        }}
-      >
-        Promote to version {next}
-      </Button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button
+          variant="primary"
+          size="md"
+          disabled={blocked}
+          aria-haspopup="dialog"
+          aria-describedby={openCount > 0 ? `${id}-undecided` : undefined}
+          onClick={() => {
+            setError(null);
+            dialog.current?.showModal();
+          }}
+        >
+          Promote to version {next}
+        </Button>
+        {openCount > 0 ? (
+          <p id={`${id}-undecided`} className="text-sm text-ink-soft">
+            {undecidedText(openCount)}
+          </p>
+        ) : null}
+      </div>
       <dialog
         ref={dialog}
         aria-labelledby={`${id}-title`}
@@ -433,13 +446,6 @@ function Promote({
         <p className="mt-3">
           Calls started after this use version {next}. Calls already started keep theirs.
         </p>
-        {openCount > 0 ? (
-          <p className="mt-1">
-            {openCount === 1
-              ? "1 undecided suggestion stays under To decide."
-              : `${openCount} undecided suggestions stay under To decide.`}
-          </p>
-        ) : null}
         {error ? (
           <p role="alert" className={`${errorBox} mt-3`}>
             {error}
@@ -449,12 +455,7 @@ function Promote({
           <Button size="md" disabled={pending} onClick={() => dialog.current?.close()}>
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            size="md"
-            disabled={pending || waiting.length === 0}
-            onClick={promote}
-          >
+          <Button variant="primary" size="md" disabled={pending || blocked} onClick={promote}>
             {pending ? "Saving" : `Promote to version ${next}`}
           </Button>
         </div>
@@ -558,7 +559,9 @@ export function ScriptReview({
             Approved, waiting to be promoted ({waiting.length})
           </h2>
           {waiting.length === 0 ? (
-            <p className="text-sm text-ink-soft">Nothing is waiting. Approve a suggestion first.</p>
+            <p className="text-sm text-ink-soft">
+              Nothing is waiting.{open.length > 0 ? " Approve a suggestion first." : null}
+            </p>
           ) : (
             <ul className="space-y-3">
               {waiting.map((proposal) => (
@@ -566,7 +569,9 @@ export function ScriptReview({
               ))}
             </ul>
           )}
-          <Promote version={version} waiting={waiting} openCount={open.length} onDone={report} />
+          {open.length > 0 || waiting.length > 0 ? (
+            <Promote version={version} waiting={waiting} openCount={open.length} onDone={report} />
+          ) : null}
         </section>
 
         {decided.length > 0 ? (

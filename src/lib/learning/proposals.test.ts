@@ -944,6 +944,21 @@ describe("promoting the approved suggestions together", () => {
     expect(await promoteApproved(lead, shown)).toEqual({ ok: false, error, message });
   });
 
+  it.each([
+    ["2", "Decide the 2 remaining suggestions to promote."],
+    ["1", "Decide the 1 remaining suggestion to promote."],
+    [undefined, "Decide the remaining suggestions to promote."],
+  ])("while suggestions are undecided (hint %s) the refusal says: %s", async (hint, message) => {
+    database = fakeDb(tables(), {
+      promote_approved: () => ({ error: "P0001 suggestions_undecided", hint }),
+    });
+    expect(await promoteApproved(lead, shown)).toEqual({
+      ok: false,
+      error: "suggestions_undecided",
+      message,
+    });
+  });
+
   it("withdrawing a promoted suggestion has its own message", async () => {
     database = fakeDb(tables(), { withdraw_approval: () => ({ error: "P0001 already_promoted" }) });
     expect(await withdrawApproval("p-offer", lead)).toEqual({

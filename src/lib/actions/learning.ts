@@ -160,7 +160,8 @@ const PROMOTE_INPUT = z.object({
 
 /**
  * Promote every approved suggestion together: one new script version, used from the next call.
- * Takes what the page showed, and changes nothing when that is no longer what waits. Sales lead only.
+ * Takes what the page showed, and changes nothing when that is no longer what waits or while a
+ * suggestion is undecided. Sales lead only.
  */
 export async function promoteApprovedAction(shown: {
   baseVersion: number;
