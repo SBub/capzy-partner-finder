@@ -463,6 +463,15 @@ async function Firm({ params }: Props) {
                       version={sheet?.script.version ?? script.version}
                       firmId={firm.id}
                       fill={fill}
+                      opening={
+                        sheet?.openingLine
+                          ? {
+                              ...sheet.openingLine,
+                              firmId: firm.id,
+                              scriptVersion: sheet.script.version ?? script.version,
+                            }
+                          : null
+                      }
                       commission={
                         sheet
                           ? {

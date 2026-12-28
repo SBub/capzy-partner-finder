@@ -70,12 +70,15 @@ export function SearchProgress({ initial }: { initial: SearchRunView }) {
   const [run, setRun] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /** List firms still waiting for their opening line, once the search itself is done. */
+  const [linesWaiting, setLinesWaiting] = useState(0);
 
   useEffect(() => {
     let stopped = false;
     const controller = new AbortController();
     async function loop() {
       let failures = 0;
+      let linesLeft = Number.POSITIVE_INFINITY;
       while (!stopped) {
         try {
           const response = await fetch("/api/search/step", {
@@ -88,6 +91,7 @@ export function SearchProgress({ initial }: { initial: SearchRunView }) {
             run?: SearchRunView;
             error?: string;
             listError?: string | null;
+            openingLinesLeft?: number;
           };
           if (!response.ok || !body.run) throw new Error(body.error ?? "The search step failed.");
           if (stopped) return;
@@ -96,6 +100,14 @@ export function SearchProgress({ initial }: { initial: SearchRunView }) {
           if (body.run.status !== "running") {
             if (body.listError)
               setError(`The search finished, but the list could not be made: ${body.listError}`);
+            // The search is done; the opening lines of the list firms are written a few per request.
+            // Asked again only while the number still waiting goes down, so it always ends.
+            const left = body.openingLinesLeft ?? 0;
+            if (body.run.status === "done" && left > 0 && left < linesLeft) {
+              linesLeft = left;
+              setLinesWaiting(left);
+              continue;
+            }
             router.refresh();
             return;
           }
@@ -127,7 +139,9 @@ export function SearchProgress({ initial }: { initial: SearchRunView }) {
             run.status === "running"
               ? `Updating firms for ${run.cityLabel} in the background. You can keep working.`
               : run.status === "done"
-                ? `Firms for ${run.cityLabel} are up to date.`
+                ? linesWaiting > 0
+                  ? `Firms for ${run.cityLabel} are found. Writing an opening line for each firm on the list: ${linesWaiting} to go.`
+                  : `Firms for ${run.cityLabel} are up to date.`
                 : `The update for ${run.cityLabel} stopped.`
           }
         >

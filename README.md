@@ -47,7 +47,9 @@ The brief left these open, so I assumed them. The rest of the system follows fro
    See "How we chose" in the app, which prints the rules in use.
 5. **Prepares the call.** Phone number, who to ask for, why this firm, the script with the
    firm's details filled in, likely doubts with answers, and a "Prep" tab with every fact next
-   to its source, date and quote.
+   to its source, date and quote. For a firm on a list whose website was read, the script starts
+   with an "Opening line": one sentence and an open question written by the AI model from one
+   quote of the firm's own website, with that exact quote and a link to its page beneath it.
 6. **Records the call.** A reserved call, a result, a status and a history row. A firm that
    did not answer cannot be called again the same day. "Do not contact" is permanent.
 7. **Learns from calls.** A transcript arrives on a signed webhook. An AI model lists the
@@ -69,20 +71,21 @@ The simulation proves the pipeline, not the insight. Real insight needs real cal
 
 ## Requirements and whether the system meets them
 
-| Kind                | Requirement                                | Met?                    | Evidence                                                                                                                                                                                        |
-| ------------------- | ------------------------------------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rule from the brief | Nobody is contacted                        | Yes                     | No code path can phone, email or message. Phone numbers are plain text with a copy button. A source scan is one of the checks.                                                                  |
-| Rule from the brief | Everything shown is true                   | Yes, with stated limits | Each fact carries its source, date and, for website facts, a quote that code found in the saved page. Estimates are labelled. Limits are listed under "Trade-offs".                             |
-| Rule from the brief | Works for another city                     | Yes                     | No city, postcode or firm name in the code (a check scans for it). A second city was searched with no code change.                                                                              |
-| Hard guarantee      | Two people cannot hold the same firm       | Yes                     | Starting a call is one database function that takes a lock and a lease with an expiry. Tested with calls started at the same moment.                                                            |
-| Hard guarantee      | One practice, one call                     | Yes                     | Companies at one address with a shared director carry one practice key. The call in progress, the same-day rule, "do not contact" and an existing result apply to all of them, in the database. |
-| Hard guarantee      | "Do not contact" survives everything       | Yes                     | A separate table with no link to the firm row that can be neither changed nor deleted, checked when a list is picked and when a call starts.                                                    |
-| Hard guarantee      | The day-one records are never rewritten    | Yes                     | Profile at first contact, status history, script version on the call and the call result are append-only.                                                                                       |
-| Hard guarantee      | The AI never decides the order             | Yes                     | Order is the client estimate, then sectors named, then id. AI answers are inputs with quotes; which ones can change who is in the list is stated under "Trade-offs".                            |
-| Soft target         | Nobody waits for a search                  | Yes                     | A search runs in the background in small resumable steps. Pages read only saved data.                                                                                                           |
-| Soft target         | A list of 20 a salesperson can phone today | Yes                     | A firm takes a place only with a phone number, from its own website or its Google Maps listing. The others are listed under "Number needed".                                                    |
-| Scale               | Under 1,000 firms per city                 | Measured                | First city: 884 firms in the pool, 676 from Companies House, 331 map listings.                                                                                                                  |
-| Speed               | First full search of a city                | About 50 minutes        | Bound by outside rate limits and slow websites, not by the database. A repeat search does only what is new, in a few minutes.                                                                   |
+| Kind                | Requirement                                             | Met?                    | Evidence                                                                                                                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rule from the brief | Nobody is contacted                                     | Yes                     | No code path can phone, email or message. Phone numbers are plain text with a copy button. A source scan is one of the checks.                                                                                                                                      |
+| Rule from the brief | Everything shown is true                                | Yes, with stated limits | Each fact carries its source, date and, for website facts, a quote that code found in the saved page. Estimates are labelled. Limits are listed under "Trade-offs".                                                                                                 |
+| Rule from the brief | The opening line says only what the firm's website says | Yes, with stated limits | The line is saved as a website fact, so the database refuses a quote that is not an exact piece of the firm's saved page. Code refuses a line with a word, number or name that is not in the quote, and anything said for Capzy. The quote is shown under the line. |
+| Rule from the brief | Works for another city                                  | Yes                     | No city, postcode or firm name in the code (a check scans for it). A second city was searched with no code change.                                                                                                                                                  |
+| Hard guarantee      | Two people cannot hold the same firm                    | Yes                     | Starting a call is one database function that takes a lock and a lease with an expiry. Tested with calls started at the same moment.                                                                                                                                |
+| Hard guarantee      | One practice, one call                                  | Yes                     | Companies at one address with a shared director carry one practice key. The call in progress, the same-day rule, "do not contact" and an existing result apply to all of them, in the database.                                                                     |
+| Hard guarantee      | "Do not contact" survives everything                    | Yes                     | A separate table with no link to the firm row that can be neither changed nor deleted, checked when a list is picked and when a call starts.                                                                                                                        |
+| Hard guarantee      | The day-one records are never rewritten                 | Yes                     | Profile at first contact, status history, script version on the call and the call result are append-only.                                                                                                                                                           |
+| Hard guarantee      | The AI never decides the order                          | Yes                     | Order is the client estimate, then sectors named, then id. AI answers are inputs with quotes; which ones can change who is in the list is stated under "Trade-offs".                                                                                                |
+| Soft target         | Nobody waits for a search                               | Yes                     | A search runs in the background in small resumable steps. Pages read only saved data.                                                                                                                                                                               |
+| Soft target         | A list of 20 a salesperson can phone today              | Yes                     | A firm takes a place only with a phone number, from its own website or its Google Maps listing. The others are listed under "Number needed".                                                                                                                        |
+| Scale               | Under 1,000 firms per city                              | Measured                | First city: 884 firms in the pool, 676 from Companies House, 331 map listings.                                                                                                                                                                                      |
+| Speed               | First full search of a city                             | About 50 minutes        | Bound by outside rate limits and slow websites, not by the database. A repeat search does only what is new, in a few minutes.                                                                                                                                       |
 
 An independent audit of these guarantees, with one database test per guarantee, is in
 `tests/audit/`.
@@ -101,6 +104,8 @@ An independent audit of these guarantees, with one database test per guarantee, 
 | The unit of contact                     | The practice, not the legal company. Website and phone belong to the practice.                                                                                                                    | A wrong "same practice" would hide a firm; the rule needs a shared address and a shared person.                                                           |
 | What a salesperson sees                 | The Call tab shows only what is scanned during a call. Proof is one click away in Prep.                                                                                                           | Sources are not in view by default.                                                                                                                       |
 | Learning                                | The AI suggests, a sales lead approves each change, and once every suggestion is decided promotes the approved ones together as one script version.                                               | Slower than automatic changes, but every change has an owner and a reason. The comparison of two versions shows the effect of the set, not of one change. |
+| A firm with no usable quote             | No opening line. A firm whose website was not read, or says nothing specific about its clients, shows the script as it is. An answer the checks refuse is asked for once more, then dropped.      | About a quarter of a list has no opening line. An invented one would break "everything shown is true".                                                    |
+| Who gets an opening line                | Only the firms on a list, written when the search that makes the list ends (and by `yarn opening-lines` for older lists). Not the several hundred firms of the pool.                              | A firm gets its line when it reaches a list, not before. The cost stays at a few cents per list.                                                          |
 | Sites that refuse automated readers     | Not read. Shown as "likely website, not read" for a person to open.                                                                                                                               | Fewer firms have website facts than a person with a browser could collect.                                                                                |
 
 ## Product metrics
@@ -134,7 +139,7 @@ nothing else. A property that is not on the allow list is dropped before sending
 | Do people get to a list, and for which city?              | `city_searched`, `list_shown` (the city is sent as a code, never as typed text) |
 | Do they trust the order, or jump around?                  | `firm_opened`, with the firm's place in the list                                |
 | Do they look at sources and likely doubts before calling? | `source_link_opened`, `doubt_opened`                                            |
-| Do they use what the page prepares?                       | `phone_copied`, `script_copied`                                                 |
+| Do they use what the page prepares?                       | `phone_copied`, `script_copied` (also counts a copied opening line)             |
 | How many calls are started and finished?                  | `call_started`, `result_saved` (the result label and script version, no notes)  |
 | Are results left unsaved?                                 | `notes_missing_shown`                                                           |
 | How good is our data?                                     | `firm_reported_wrong`, with one of four fixed labels; `checks_run`              |
@@ -209,7 +214,7 @@ constraints in one place.
 
 The development gate runs lint, formatting, types, unit tests and database tests, and
 migrations are applied automatically on merge to main. Not done yet: staging, end-to-end
-tests, an automated smoke test after deploy, and evals for the three AI calls. Evals matter
+tests, an automated smoke test after deploy, and evals for the four AI calls. Evals matter
 most, because today the AI's answers are checked by code for honesty, but their quality is
 not measured.
 
@@ -223,13 +228,14 @@ not measured.
 
 ## AI quality: what is checked and what is not
 
-The tool makes three kinds of AI call, all through OpenRouter with a small, cheap model.
+The tool makes four kinds of AI call, all through OpenRouter with a small, cheap model.
 
-| Call                     | Checked by code today                                                                                                                                                                                       | Not measured                                                                                                                                                                              |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reading a firm's website | The quote is in the saved page. A phone number's digits are in its quote. A professional body is refused when the quote says "studying" or "trainee". "Lender or broker" needs a lending word in the quote. | How often the right answer is missed, and how stable an answer is between two readings. On the finance question three borderline firms changed answer between readings of the same pages. |
-| Analysing a call         | Each doubt's quote is in an accountant line of the transcript. No doubt, no suggestion. An instruction hidden in a transcript is ignored (tested with the real model).                                      | Whether all doubts are found, and whether "answered" is judged well.                                                                                                                      |
-| Drafting a script change | Only approved Capzy answers may be used; a draft with a number or claim that is not in them is replaced by the approved text. A person approves.                                                            | Whether the wording is good.                                                                                                                                                              |
+| Call                     | Checked by code today                                                                                                                                                                                                                                                                                                        | Not measured                                                                                                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reading a firm's website | The quote is in the saved page. A phone number's digits are in its quote. A professional body is refused when the quote says "studying" or "trainee". "Lender or broker" needs a lending word in the quote.                                                                                                                  | How often the right answer is missed, and how stable an answer is between two readings. On the finance question three borderline firms changed answer between readings of the same pages. |
+| Writing an opening line  | The quote is in the saved page (in code and again in the database). Two sentences, 60 to 240 characters, ending in an open question. No dash. Every word of the first sentence is in the quote or is a plain framing word; no number or name that the quote does not print; nothing said for Capzy. One retry, then no line. | Whether the line sounds natural, and whether the quote chosen is the best one on the site. A person read the lines of the first two lists.                                                |
+| Analysing a call         | Each doubt's quote is in an accountant line of the transcript. No doubt, no suggestion. An instruction hidden in a transcript is ignored (tested with the real model).                                                                                                                                                       | Whether all doubts are found, and whether "answered" is judged well.                                                                                                                      |
+| Drafting a script change | Only approved Capzy answers may be used; a draft with a number or claim that is not in them is replaced by the approved text. A person approves.                                                                                                                                                                             | Whether the wording is good.                                                                                                                                                              |
 
 What an eval suite would be: a fixed set of made-up pages and transcripts with the right
 answers written down, run before any change of prompt or model, with a release blocked when
@@ -282,7 +288,7 @@ This is a solid prototype, not a production app. The first three are the next th
 | Responsive design                                                          | The screens are built for a desktop browser, at least 1100 pixels wide. On a phone or a narrow window the tables and the two-column pages are not usable yet.                                                                                      |
 | Instrumentation: logs, traces and timings                                  | Today a slow search step, a failed AI call or a late background analysis is only visible in the hosting platform's raw logs. Structured logs and traces would show where time and money go, per step and per AI call.                              |
 | An error reporting tool                                                    | Errors are caught and shown to the person, but nobody is told. An error tracker (for example Sentry, or PostHog error tracking, since PostHog is already in the project) would group them, alert, and link each one to the release that caused it. |
-| Evals for the three AI calls                                               | Today the AI's answers are checked by code for honesty, but their quality is not measured.                                                                                                                                                         |
+| Evals for the four AI calls                                                | Today the AI's answers are checked by code for honesty, but their quality is not measured.                                                                                                                                                         |
 | Prompts in a prompt management system (such as Braintrust or PostHog)      | Prompts are versioned, compared and evaluated without a deploy. Goes together with evals.                                                                                                                                                          |
 | Production gate: end-to-end tests and an automated smoke test after deploy | The development gate exists; nothing yet proves a release works on the live site.                                                                                                                                                                  |
 | Staging environment                                                        | Migrations and data loads are tried somewhere that is not production.                                                                                                                                                                              |
@@ -322,6 +328,15 @@ yarn tsx --env-file=.env.development scripts/pick.ts "<city>"
 yarn tsx --env-file=.env.development scripts/checks.ts "<city>"
 ```
 
+Opening lines are written at the end of a search driven from the app. For a list made before
+that existed, or made by `scripts/pick.ts`:
+
+```bash
+yarn opening-lines --dry-run          # prints firm, quote, line and cost; saves nothing
+yarn opening-lines --city "<city>"    # or no --city for every list; a firm with a line is skipped
+yarn opening-lines --env .env.production   # another database: the env file decides
+```
+
 A search can also be started from the app: type a new city in the City box. It can be stopped
 and started again at any point.
 
@@ -352,11 +367,12 @@ the one-time setup and what to do when a job fails are in `docs/ci.md`.
 | `src/lib/search`, `src/lib/sources` | The city search and the outside services                             |
 | `src/lib/extract`                   | Reading websites with the AI model, quote checks                     |
 | `src/lib/pick`                      | The rules that choose and order the list, practices                  |
+| `src/lib/opening-line`              | The opening line per list firm: prompt, checks, the search step      |
 | `src/lib/playbook`                  | The script, the doubts and answers, the call sheet                   |
 | `src/lib/learning`                  | Simulated calls, transcripts, analysis, suggestions, script versions |
 | `src/lib/checks`                    | The ten checks                                                       |
 | `src/lib/analytics`                 | The fixed list of usage events                                       |
 | `supabase/migrations`               | The schema and the database functions                                |
 | `supabase/tests`, `tests`           | Database tests and application tests                                 |
-| `scripts`                           | Search, pick, checks and CI helpers                                  |
+| `scripts`                           | Search, pick, checks, opening lines and CI helpers                   |
 | `docs/ci.md`                        | The CI gate and what is not done                                     |

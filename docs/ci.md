@@ -34,7 +34,7 @@ The tests clean up their made-up rows as the database owner, not as the app: `ya
 
 - Staging environment: a hosted copy of production where a release is tried first.
 - End-to-end tests against a preview: a browser clicks through list, firm, call and result on the deployed preview.
-- Evals for the LLM calls (website extraction, call analysis, script proposal): a fixed set of made-up cases with known answers, run before any change of prompt or model.
+- Evals for the LLM calls (website extraction, opening line, call analysis, script proposal): a fixed set of made-up cases with known answers, run before any change of prompt or model.
 - Backups and a rollback drill: restore production from a backup once, on purpose, and time it.
 - Deploy smoke test: after each release, one automatic check that the live site answers and can read the database.
 - Lint of new migrations for changes that break the running code, and a dead-code check.

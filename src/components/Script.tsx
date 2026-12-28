@@ -1,8 +1,10 @@
 import type { Doubt } from "@/lib/contracts";
+import { FACT } from "@/lib/facts";
 import { safeUrl } from "./Facts";
 import { fillPlaceholders, type Fill } from "./fill";
 import { NO_FILL, stepLabel, type Step } from "./script-text";
-import { TrackedDetails } from "./Tracking";
+import { CopyScriptButton } from "./CopyButton";
+import { SourceLink, TrackedDetails } from "./Tracking";
 import type { ReactNode } from "react";
 import { h2, link } from "./ui";
 
@@ -64,6 +66,57 @@ function StepLines({
   );
 }
 
+/** The sentence to open the call with, the quote it was written from, and where that quote is. */
+export type OpeningLineView = {
+  line: string;
+  quote: string;
+  sourceUrl: string;
+  firmId: string;
+  scriptVersion: number;
+};
+
+/**
+ * "Opening line": one sentence written from the firm's own website, with the exact words it rests
+ * on beneath it and a link to the page. Shown only when a line is saved; otherwise nothing.
+ */
+export function OpeningLineBlock({ opening }: { opening: OpeningLineView }) {
+  const source = safeUrl(opening.sourceUrl);
+  return (
+    <div data-opening-line className="mb-2 rounded-md border border-line-soft bg-surface px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h3 className="text-xs font-semibold text-ink-soft">Opening line</h3>
+        <CopyScriptButton
+          text={opening.line}
+          firmId={opening.firmId}
+          scriptVersion={opening.scriptVersion}
+          label="Copy opening line"
+          small
+        />
+      </div>
+      <p className="mt-1 rounded-r-md border-l-[3px] border-lime bg-mint px-3 py-1.5 text-[15px] leading-snug font-medium text-ink">
+        <span className="sr-only">Say: </span>
+        {opening.line}
+      </p>
+      <p className="mt-1.5 text-xs leading-snug text-ink-soft">
+        From their site: &ldquo;{opening.quote}&rdquo;
+        {source ? (
+          <>
+            {" "}
+            <SourceLink
+              href={source}
+              firmId={opening.firmId}
+              factKey={FACT.webOpeningLine}
+              source="website"
+            >
+              {new URL(source).hostname}
+            </SourceLink>
+          </>
+        ) : null}
+      </p>
+    </div>
+  );
+}
+
 /** The answer to "may I take commission?", which depends on the firm's professional body. */
 export type CommissionRule = { bodyName: string | null; note: string; sourceUrl?: string | null };
 
@@ -86,7 +139,13 @@ export function ScriptPanel({
   under,
   mark,
   extra,
+  opening,
+  openingAtFirstStep = false,
 }: {
+  /** The firm's opening line. Absent when the firm has none: the script is then shown as it is. */
+  opening?: OpeningLineView | null;
+  /** True on the call page: the block sits inside the first step, where the call starts. Otherwise above the script. */
+  openingAtFirstStep?: boolean;
   steps: Step[];
   doubts: Doubt[];
   version: number | null;
@@ -122,9 +181,12 @@ export function ScriptPanel({
         ...doubts.filter((doubt) => doubt.id !== COMMISSION_ID),
       ]
     : doubts;
+  const firstStepId = steps.find((step) => !step.branch)?.id;
+  const openingBlock = opening && !compact ? <OpeningLineBlock opening={opening} /> : null;
   return (
     <div className={compact ? "text-xs" : "space-y-5 text-sm"}>
       <div>
+        {openingAtFirstStep && firstStepId ? null : openingBlock}
         {heading ? (
           <h3 className={h2}>Call script{version !== null ? `, version ${version}` : ""}</h3>
         ) : null}
@@ -157,6 +219,9 @@ export function ScriptPanel({
                     <span className="ml-2 font-normal">(commission rules: see doubts)</span>
                   ) : null}
                 </span>
+                {openingAtFirstStep && step.id === firstStepId && openingBlock ? (
+                  <div className="mt-1">{openingBlock}</div>
+                ) : null}
                 <StepLines step={step} fill={fill} compact={compact} under={under?.[step.id]} />
               </li>
             ),

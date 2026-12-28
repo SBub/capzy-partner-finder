@@ -18,3 +18,25 @@ export async function makeListIfLead(
     return error instanceof Error ? error.message : "unknown error";
   }
 }
+
+/** How long one request works on opening lines. The search step before it has its own budget; together they stay under the route's limit. */
+export const OPENING_LINES_BUDGET_MS = 20_000;
+
+/**
+ * After a search has finished and the city has a list: writes the opening lines of the list firms,
+ * a few per request. Returns how many firms are still waiting, so the page asks again until it is 0.
+ * Whoever drives the search may run it: it writes website facts only, and only for firms already on
+ * a list. A failure here never fails the search: the lines can be written later
+ * (`yarn opening-lines`), and a firm without one shows the script as it is.
+ */
+export async function writeOpeningLinesWhenDone(
+  run: { status: string; cityKey: string },
+  write: (cityKey: string, budgetMs: number) => Promise<{ left: number }>,
+): Promise<number> {
+  if (run.status !== "done") return 0;
+  try {
+    return (await write(run.cityKey, OPENING_LINES_BUDGET_MS)).left;
+  } catch {
+    return 0;
+  }
+}
