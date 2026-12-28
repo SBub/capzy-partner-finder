@@ -108,7 +108,6 @@ export function FirmPageSkeleton() {
         <div className="flex h-[38px] items-center gap-6 border-b border-line px-3 desk:flex-none">
           <Skeleton className="h-4 w-8" />
           <Skeleton className="h-4 w-14" />
-          <Skeleton className="h-4 w-32" />
           <Skeleton className="h-4 w-14" />
         </div>
         <div className="grid items-start gap-4 pt-4 desk:min-h-0 desk:flex-1 desk:grid-cols-2 desk:grid-rows-[minmax(0,1fr)]">

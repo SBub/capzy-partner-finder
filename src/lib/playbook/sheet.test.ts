@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScriptContent } from "../contracts";
-import { FACT, type FactRow, type SectorId } from "../facts";
+import { FACT, type FactRow } from "../facts";
 import { ACCA_NOTE, BODY_NOT_FOUND_NOTE, OTHER_BODY_NOTE, SCRIPT_V1 } from "./script-v1";
 import {
   FINANCE_TAG,
@@ -10,7 +10,6 @@ import {
   askOnCall,
   assembleScript,
   buildCallSheet,
-  firstMessage,
   firstNameOf,
   goodQuestion,
   helpsRaiseFinance,
@@ -20,7 +19,6 @@ import {
   samePerson,
   sectorsOnWebsite,
   siblingsNote,
-  timingAsk,
   type SheetFirm,
 } from "./sheet";
 
@@ -56,7 +54,6 @@ const firm = (over: Partial<SheetFirm> = {}): SheetFirm => ({
 });
 const officers = (...people: { name: string; role?: string }[]) => fact(FACT.chOfficers, people);
 const owners = (...people: { name: string; kind?: string }[]) => fact(FACT.chOwners, people);
-const MARCH = new Date("2026-03-10T12:00:00Z");
 
 describe("two spellings of one person", () => {
   it("match across the register's order, titles and middle names", () => {
@@ -336,80 +333,6 @@ describe("the true reason for the call", () => {
   });
 });
 
-describe("the ask for time", () => {
-  it("is for 15 minutes in February during January, the busy month", () => {
-    expect(timingAsk(new Date("2026-01-15T12:00:00Z"))).toBe(
-      "I know January is busy. Could we speak for 15 minutes in February?",
-    );
-  });
-
-  it("is for 15 minutes this week in every other month", () => {
-    for (const day of ["2026-02-01T12:00:00Z", "2026-07-15T12:00:00Z", "2026-12-31T12:00:00Z"]) {
-      expect(timingAsk(new Date(day))).toBe(
-        "Could we book 15 minutes this week, so I can show you how it would work for your clients?",
-      );
-    }
-  });
-
-  it("goes by the date in the United Kingdom at the turn of the month", () => {
-    expect(timingAsk(new Date("2026-01-31T23:30:00Z"))).toContain("January is busy");
-    expect(timingAsk(new Date("2026-02-01T00:30:00Z"))).not.toContain("January");
-    expect(timingAsk(new Date("2025-12-31T23:59:00Z"))).not.toContain("January");
-  });
-});
-
-describe("the first message to edit and send by hand", () => {
-  const base = { sectors: [] as SectorId[], now: MARCH };
-
-  it("greets by first name only when exactly one certain name is known", () => {
-    expect(firstMessage({ ...base, askForNames: ["PLACEHOLDER, Ada"] }).split("\n")[0]).toBe(
-      "Hi Ada,",
-    );
-    expect(
-      firstMessage({ ...base, askForNames: ["PLACEHOLDER, Ada", "SAMPLE, Bea"] }).split("\n")[0],
-    ).toBe("Hi [name],");
-    expect(firstMessage({ ...base, askForNames: ["Placeholder"] }).split("\n")[0]).toBe(
-      "Hi [name],",
-    );
-    expect(firstMessage({ ...base, askForNames: [] }).split("\n")[0]).toBe("Hi [name],");
-  });
-
-  it("leads with trust, puts the commission after it, and ends with the ask for time and the sender's gap", () => {
-    const message = firstMessage({ ...base, askForNames: [] });
-    expect(message.indexOf("Your clients trust you.")).toBeGreaterThan(0);
-    expect(message.indexOf("Your clients trust you.")).toBeLessThan(
-      message.indexOf("share of our commission"),
-    );
-    expect(message.split("\n").slice(-3)).toEqual([timingAsk(MARCH), "", "[your name]"]);
-  });
-
-  it("adds one sentence about the firm, by the same order of reasons as the call, or none", () => {
-    const nothing = firstMessage({ ...base, askForNames: [] });
-    expect(nothing).not.toContain("website");
-    expect(nothing).not.toContain("office address");
-    expect(
-      firstMessage({
-        ...base,
-        askForNames: [],
-        sectors: ["retail"],
-        leading: "construction",
-        helpsRaiseFinance: true,
-      }),
-    ).toContain("I saw on your website that you help clients raise finance.");
-    const bySector = firstMessage({
-      ...base,
-      askForNames: [],
-      sectors: ["retail"],
-      leading: "construction",
-    });
-    expect(bySector).toContain("I saw on your website that you work with retail businesses.");
-    expect(bySector).not.toContain("office address");
-    expect(firstMessage({ ...base, askForNames: [], leading: "construction" })).toContain(
-      "Many of the businesses registered at your office address are in construction.",
-    );
-  });
-});
-
 describe("the open question of the script", () => {
   it("is the quoted words of the question step of the version in use", () => {
     const own = {
@@ -608,7 +531,7 @@ describe("the script put together for one firm", () => {
 });
 
 describe("the whole call sheet", () => {
-  it("is built from the saved facts only, and is the same for the same facts and date", () => {
+  it("is built from the saved facts only, and is the same for the same facts", () => {
     const known = facts(
       officers({ name: "PLACEHOLDER, Ada", role: "director" }),
       owners({ name: "Ada Placeholder", kind: "individual" }),
@@ -617,8 +540,8 @@ describe("the whole call sheet", () => {
       fact(FACT.webIsPractice, true),
       fact(FACT.webBody, "ACCA"),
     );
-    const sheet = buildCallSheet(firm(), known, SCRIPT_V1, MARCH, 2);
-    expect(sheet).toEqual(buildCallSheet(firm(), known, SCRIPT_V1, MARCH, 2));
+    const sheet = buildCallSheet(firm(), known, SCRIPT_V1, 2);
+    expect(sheet).toEqual(buildCallSheet(firm(), known, SCRIPT_V1, 2));
     expect(sheet).toMatchObject({
       firmId: "firm-1",
       askFor: [{ name: "PLACEHOLDER, Ada", role: "Director and owner" }],
@@ -628,18 +551,16 @@ describe("the whole call sheet", () => {
       openingReason: openingReason(["hospitality"], null, true),
       professionalBody: { name: "ACCA", note: ACCA_NOTE },
     });
-    expect(sheet.firstMessage.startsWith("Hi Ada,")).toBe(true);
     expect(sheet.script.version).toBe(2);
     expect(sheet.script.steps[0].say).toEqual(SCRIPT_V1.gatekeeper.say);
   });
 
   it("for a firm we know nothing about: no tag, no name, and every gap becomes a question", () => {
-    const sheet = buildCallSheet(firm({ size_label: "not_confirmed" }), facts(), SCRIPT_V1, MARCH);
+    const sheet = buildCallSheet(firm({ size_label: "not_confirmed" }), facts(), SCRIPT_V1);
     expect(sheet.tags).toEqual([]);
     expect(sheet.askFor).toEqual([]);
     expect(sheet.script.steps[0].say).toEqual(SCRIPT_V1.gatekeeper.sayWithoutName);
     expect(sheet.script.steps.find((s) => s.id === "find_out")!.say).toHaveLength(4);
-    expect(sheet.firstMessage.startsWith("Hi [name],")).toBe(true);
   });
 
   it("the finance tag needs the website to say yes: no, unknown and a removed answer give no tag", () => {

@@ -187,7 +187,6 @@ export const callSheet = (async (firmId: string): Promise<CallSheetWithScript> =
     { ...firm, siblings: await countSiblings(firmId, facts) },
     facts,
     script.content,
-    new Date(),
     script.version,
   );
 }) satisfies GetCallSheet;

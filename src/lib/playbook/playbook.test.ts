@@ -11,12 +11,10 @@ import {
   buildCallSheet,
   leadingSector,
   openingReason,
-  firstMessage,
   firstNameOf,
   goodQuestion,
   professionalBody,
   samePerson,
-  timingAsk,
 } from "./sheet";
 
 function fact(key: string, value: unknown, o: Partial<FactRow> = {}): FactRow {
@@ -179,37 +177,7 @@ describe("who to ask for", () => {
   });
 });
 
-describe("message, timing and professional body", () => {
-  it("asks for February when today is in January, whatever the year", () => {
-    expect(timingAsk(new Date("2031-01-10T12:00:00Z"))).toBe(
-      "I know January is busy. Could we speak for 15 minutes in February?",
-    );
-    expect(timingAsk(new Date("2044-01-31T23:30:00Z"))).toContain("in February");
-    expect(timingAsk(new Date("2031-03-10T12:00:00Z"))).toBe(
-      "Could we book 15 minutes this week, so I can show you how it would work for your clients?",
-    );
-    // New Year's Eve late evening in London is still December.
-    expect(timingAsk(new Date("2031-12-31T23:30:00Z"))).not.toContain("February");
-  });
-  it("leads with trust and the own-brand page, commission second", () => {
-    const msg = firstMessage({
-      askForNames: ["PLACEHOLDER, Ada"],
-      sectors: ["construction", "retail"],
-      now: new Date("2031-01-10T12:00:00Z"),
-    });
-    expect(msg.startsWith("Hi Ada,")).toBe(true);
-    expect(msg.indexOf("your own brand")).toBeGreaterThan(0);
-    expect(msg.indexOf("your own brand")).toBeLessThan(msg.indexOf("commission"));
-    expect(msg).toContain("you work with construction and retail businesses");
-    expect(msg).toContain("15 minutes in February");
-    const plain = firstMessage({
-      askForNames: [],
-      sectors: [],
-      now: new Date("2031-06-10T12:00:00Z"),
-    });
-    expect(plain.startsWith("Hi [name],")).toBe(true);
-    expect(plain).not.toContain("your website");
-  });
+describe("professional body, question and whole sheet", () => {
   it("shows the exact ACCA text, 'ask them' for other bodies, and 'not found' otherwise", () => {
     expect(
       professionalBody(
@@ -251,13 +219,10 @@ describe("message, timing and professional body", () => {
         ]),
       ),
       SCRIPT_V1,
-      new Date("2031-05-01T00:00:00Z"),
     );
     expect(sheet.sectorsOnWebsite).toEqual(["hospitality"]);
     expect(sheet.openingReason).toContain("your website says you work with hospitality businesses");
-    expect(buildCallSheet(ltd, facts(), SCRIPT_V1, new Date()).openingReason).not.toContain(
-      "your website",
-    );
+    expect(buildCallSheet(ltd, facts(), SCRIPT_V1).openingReason).not.toContain("your website");
   });
 });
 
@@ -285,7 +250,7 @@ describe("the reason for the call", () => {
   const whoAndWhy = "We help small businesses find finance. I'm calling because ";
 
   it("never repeats the sentence before it, and reads on after 'I'm calling because'", () => {
-    const plain = buildCallSheet(ltd, facts(), SCRIPT_V1, new Date());
+    const plain = buildCallSheet(ltd, facts(), SCRIPT_V1);
     expect(plain.openingReason).toBe(
       "you look after local small businesses, and I'd like to show you how we could help them find finance",
     );
@@ -295,20 +260,11 @@ describe("the reason for the call", () => {
   });
 
   it("names the leading sector at the office address, without a number and without calling them clients", () => {
-    const sheet = buildCallSheet(
-      ltd,
-      estimate({ construction: 12, retail: 3 }, 40),
-      SCRIPT_V1,
-      new Date(),
-    );
+    const sheet = buildCallSheet(ltd, estimate({ construction: 12, retail: 3 }, 40), SCRIPT_V1);
     expect(sheet.openingReason).toBe(
       "many of the businesses registered at your office address are in construction, and those are the kind of businesses we help find finance",
     );
     expect(sheet.openingReason).not.toMatch(/\d|your clients/);
-    expect(sheet.firstMessage).toContain(
-      "Many of the businesses registered at your office address are in construction. Those are the kind of businesses we help find finance.",
-    );
-    expect(sheet.firstMessage).not.toMatch(/your website/);
     expect(openingReason([], "recruitment")).toContain(
       "registered at your office address are recruitment agencies, and",
     );
@@ -332,7 +288,7 @@ describe("the reason for the call", () => {
     const both = estimate({ construction: 12 }, 40, [
       fact("web.sectors", [{ sector: "hospitality", quote: "q" }]),
     ]);
-    expect(buildCallSheet(ltd, both, SCRIPT_V1, new Date()).openingReason).toContain(
+    expect(buildCallSheet(ltd, both, SCRIPT_V1).openingReason).toContain(
       "your website says you work with hospitality businesses",
     );
   });
@@ -346,14 +302,11 @@ describe("a firm that says it helps clients raise finance", () => {
       web("web.finance_offer", true),
       web("web.sectors", [{ sector: "retail", quote: "q" }]),
     );
-    const sheet = buildCallSheet({ ...ltd, size_label: "not_confirmed" }, f, SCRIPT_V1, new Date());
+    const sheet = buildCallSheet({ ...ltd, size_label: "not_confirmed" }, f, SCRIPT_V1);
     expect(sheet.openingReason).toBe(
       "your website says you help clients raise finance, and that is exactly what we do day to day",
     );
     expect(sheet.tags).toEqual(["Says it helps clients raise finance"]);
-    expect(sheet.firstMessage).toContain(
-      "I saw on your website that you help clients raise finance. That is exactly what we do day to day.",
-    );
     expect(sheet.askOnCall.some((a) => a.topic === "finance_offer")).toBe(false);
     const findOut = sheet.script.steps.find((s) => s.id === "find_out")!;
     expect(findOut.say.join(" ")).not.toMatch(/financ|money|loan/i);
@@ -366,7 +319,7 @@ describe("a firm that says it helps clients raise finance", () => {
       facts(web("web.finance_offer", false)),
       facts(web("web.finance_offer", null, "not_found")),
     ]) {
-      const sheet = buildCallSheet(ltd, f, SCRIPT_V1, new Date());
+      const sheet = buildCallSheet(ltd, f, SCRIPT_V1);
       expect(sheet.tags).toEqual([]);
       expect(sheet.openingReason).not.toContain("raise finance");
     }
@@ -389,7 +342,6 @@ describe("the script put together for one firm", () => {
       { ...ltd, size_label: "solo" },
       facts(officers, ...everything),
       SCRIPT_V1,
-      new Date(),
       1,
     );
     expect(sheet.script.version).toBe(1);
@@ -430,7 +382,6 @@ describe("the script put together for one firm", () => {
       { ...ltd, company_number: null, size_label: "solo" },
       facts(...everything),
       SCRIPT_V1,
-      new Date(),
     );
     expect(sheet.script.steps[0]).toMatchObject({
       id: "gatekeeper",
@@ -445,7 +396,6 @@ describe("the script put together for one firm", () => {
       { ...ltd, size_label: "not_confirmed" },
       facts(officers, web("web.is_accounting_practice", true)),
       SCRIPT_V1,
-      new Date(),
     );
     const ids = sheet.script.steps.map((s) => s.id);
     expect(ids.indexOf("find_out")).toBe(ids.indexOf("question") + 1);
@@ -474,7 +424,6 @@ describe("the script put together for one firm", () => {
       { ...ltd, size_label: "solo" },
       facts(officers, ...everything),
       SCRIPT_V1,
-      new Date(),
     );
     expect(none.script.steps.some((s) => s.id === "find_out")).toBe(false);
   });
@@ -507,9 +456,7 @@ describe("questions for the call", () => {
       web("web.professional_body", "AAT"),
     );
     expect(askOnCall({ ...ltd, size_label: "small_team" }, known, SCRIPT_V1)).toEqual([]);
-    expect(
-      buildCallSheet({ ...ltd, size_label: "solo" }, known, SCRIPT_V1, new Date()).askOnCall,
-    ).toEqual([]);
+    expect(buildCallSheet({ ...ltd, size_label: "solo" }, known, SCRIPT_V1).askOnCall).toEqual([]);
   });
   it("turns each missing fact into one short question", () => {
     const ask = askOnCall(

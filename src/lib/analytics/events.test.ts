@@ -63,14 +63,12 @@ describe("the properties that may leave the tool", () => {
         list_position: null,
         is_demo: true,
         minutes_after_call: 0,
-        edited: false,
       }),
     ).toEqual({
       firms_found: 20,
       list_position: null,
       is_demo: true,
       minutes_after_call: 0,
-      edited: false,
     });
   });
 
@@ -128,7 +126,6 @@ describe("the fixed list of events", () => {
       firm_opened: true,
       source_link_opened: true,
       script_copied: true,
-      first_message_copied: true,
       doubt_opened: true,
       phone_copied: true,
       call_started: true,

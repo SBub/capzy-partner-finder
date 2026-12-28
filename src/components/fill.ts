@@ -1,6 +1,6 @@
 /**
- * Fills the gaps that the script and the follow-up message leave open: "[name]", "[me]" or "[your name]",
- * and "[true reason from the firm's sheet]". What we know is written in. What we do not know stays a gap
+ * Fills the gaps that the script leaves open: "[name]", "[me]" or "[your name]", and
+ * "[true reason from the firm's sheet]". What we know is written in. What we do not know stays a gap
  * with a plain label, so the page can highlight it.
  */
 export type Fill = {
@@ -43,14 +43,9 @@ export function fillPlaceholders(text: string, fill: Fill): Piece[] {
   return pieces;
 }
 
-/** Plain text for copying or editing. A gap that is still open is written as "[their name]". */
+/** Plain text for copying. A gap that is still open is written as "[their name]". */
 export function piecesToText(pieces: Piece[]): string {
   return pieces.map((piece) => (piece.kind === "text" ? piece.text : `[${piece.label}]`)).join("");
-}
-
-/** The labels of the gaps that are still open, each once. */
-export function openGaps(pieces: Piece[]): string[] {
-  return [...new Set(pieces.flatMap((piece) => (piece.kind === "gap" ? [piece.label] : [])))];
 }
 
 /** One part of a script step: words to say aloud, or an instruction for the salesperson. */

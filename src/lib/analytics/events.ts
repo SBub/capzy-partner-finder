@@ -16,7 +16,6 @@ export type AnalyticsEvents = {
   firm_opened: { firm_id: string; list_position: number | null; is_demo: boolean };
   source_link_opened: { firm_id: string; fact_key: string; source: string };
   script_copied: { firm_id: string; script_version: number };
-  first_message_copied: { firm_id: string; edited: boolean };
   doubt_opened: { firm_id: string; doubt_id: string; script_version: number };
   /** A phone number was copied on the firm page. The number itself is never sent. */
   phone_copied: { firm_id: string };
@@ -68,7 +67,6 @@ export const EVENT_NAMES: readonly AnalyticsEvent[] = [
   "firm_opened",
   "source_link_opened",
   "script_copied",
-  "first_message_copied",
   "doubt_opened",
   "call_started",
   "result_saved",
@@ -92,7 +90,6 @@ const ALLOWED_PROPS = new Set([
   "fact_key",
   "source",
   "script_version",
-  "edited",
   "doubt_id",
   "call_id",
   "recording",

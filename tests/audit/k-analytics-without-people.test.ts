@@ -141,9 +141,7 @@ describe("K. where events are sent from", () => {
     for (const call of calls) {
       expect(isAllowedEvent(call.event), `${call.file}: ${call.event}`).toBe(true);
       // The values handed over are ids, counts and labels. None of these words may appear on the value side.
-      // A comparison such as `text !== initial` hands over yes/no, not the text.
-      const values = call.props.replace(/\b\w+ [!=]== \w+\b/g, "yes_or_no");
-      expect(values, `${call.file}: ${call.event}`).not.toMatch(
+      expect(call.props, `${call.file}: ${call.event}`).not.toMatch(
         /\b(name|phone|email|notes?|quote|main_doubt|mainDoubt|actor|address|postcode|text|transcript)\b/i,
       );
     }
