@@ -122,6 +122,27 @@ ready to use, and the 20 firms of one list show a direction, not proof.
 | How the tool is used                     | Do people trust the order, open sources, copy the script?      | PostHog, fixed event list                                         | Built                        | Product changes. Never used for business results.                          |
 | "Something is wrong" reports             | How good is our data?                                          | Database and one event                                            | Built                        | Fix the matching or the reading.                                           |
 
+### What PostHog measures
+
+PostHog answers one question: how is the tool used? It receives a fixed list of 16 events and
+nothing else. A property that is not on the allow list is dropped before sending.
+
+| Question                                                  | Events                                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Do people get to a list, and for which city?              | `city_searched`, `list_shown` (the city is sent as a code, never as typed text) |
+| Do they trust the order, or jump around?                  | `firm_opened`, with the firm's place in the list                                |
+| Do they look at sources and likely doubts before calling? | `source_link_opened`, `doubt_opened`                                            |
+| Do they use what the page prepares?                       | `phone_copied`, `script_copied`, `first_message_copied`                         |
+| How many calls are started and finished?                  | `call_started`, `result_saved` (the result label and script version, no notes)  |
+| Are results left unsaved?                                 | `notes_missing_shown`                                                           |
+| How good is our data?                                     | `firm_reported_wrong`, with one of four fixed labels; `checks_run`              |
+| Is the AI useful to the sales lead?                       | `suggestion_opened`, `suggestion_decided` (approved, changed or rejected)       |
+| Is the simulation used?                                   | `list_simulated`                                                                |
+
+PostHog does not measure business results. Joined firms, results per script version and doubts
+are counted from the database, because an analytics event can be lost or blocked and a database
+row cannot.
+
 Analytics rules: only our own ids, labels and numbers are sent. Never a name, phone number,
 note, quote or transcript. Autocapture and session recording are off. Simulated, test and
 example data are marked and not counted. It measures the product, not individual people.
