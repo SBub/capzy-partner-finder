@@ -259,6 +259,7 @@ This is a solid prototype, not a production app. In the order I would do them:
 | Script version history with preview and switching                          | Every version is already kept in the database; there is no screen to browse or switch them.                                                                              |
 | Live own-brand preview page for the accountant                             | The script promises a page in the accountant's own brand; showing it during the call is a differentiator.                                                                |
 | Background search and monthly refresh of facts                             | A search advances only while a page or the script drives it. Production should schedule it and start the next one when uncalled firms run low.                           |
+| Mobile layout                                                              | The screens are built for a desktop browser, where the sales team works. On a phone the tables and the two-column pages are not yet usable.                              |
 | A person decides possible duplicates                                       | Pairs the tool is not sure about are listed, but nobody can yet mark them "same" or "different".                                                                         |
 
 ## How to run it
