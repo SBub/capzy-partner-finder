@@ -2,26 +2,37 @@ import { z } from "zod";
 import { EXTRACT_SETTINGS } from "../extract/settings";
 import { normaliseWhitespace } from "../extract/text";
 import { addressesTheReader, type SavedPage } from "../extract/verify";
+import { buildQuestion, situationFor, situationsInQuote } from "./situations";
 
 /**
- * The checks an opening line passes before it is saved. The model writes the line; nothing it
- * writes is trusted. The rule behind every check: the salesperson may say only what the quote
- * under the line says, plus a question.
+ * The checks an opening line passes before it is saved. The model picks a quote, writes ONE
+ * sentence about it and names one funding situation from our own table (./situations). Nothing it
+ * writes is trusted. The rule behind every check: the salesperson may say about the firm only what
+ * the quote under the line says.
  *
- * The line has exactly two sentences. The first says what the website says, the second asks an
- * open question. Every word of the first sentence must be a word of the quote or a plain framing
- * word ("I saw that you ..."). The question may also use everyday words about finding funding.
- * These are word checks, not understanding: they stop an invented number, name or service, and a
- * person still reads the line next to its quote.
+ * The line has two sentences. The first is the model's: every word of it must be a word of the
+ * quote or a plain framing word ("I saw on your website that you ..."). The second, the question,
+ * is written by code from the situation, and a situation may be used only when the quote itself
+ * contains one of its trigger words. These are word checks, not understanding: they stop an
+ * invented number, name or service, and a person still reads the line next to its quote.
  */
 const LIMITS = EXTRACT_SETTINGS.openingLine;
 
-export type OpeningLine = { quote: string; line: string; page: SavedPage };
+export type OpeningLine = { quote: string; line: string; page: SavedPage; situation: string };
 export type LineCheck = ({ ok: true } & OpeningLine) | { ok: false; reason: string };
+
+/** What the checks need to know about the firm, apart from its pages. */
+export type LineContext = {
+  /** The firm's id: it decides which wording of the question this firm gets. */
+  seed: string;
+  /** The website says the firm already helps clients raise finance. */
+  helpsRaiseFinance: boolean;
+};
 
 const Answer = z.object({
   quote: z.string(),
-  line: z.string(),
+  statement: z.string(),
+  situation: z.string(),
   page: z.number().int().optional(),
 });
 
@@ -43,37 +54,10 @@ can could would many some all any each every most more lot range kind kinds type
 areas thing things particular particularly especially mainly came come highlight highlights name
 names named one line under along`;
 
-/** Everyday words for a question about how clients find funding. Allowed in the question only. */
-const ASKING = `funding fund funds funded finance financing financed money cash capital borrow
-borrowing lender lenders lending loan loans bank banks broker brokers need needs needed needing
-usually typically normally tend tends generally often today currently now present moment days find
-finding found get getting gets go goes going turn turns point send refer direct suggest recommend
-advise first next then happen happens handle handled comes ask asks asking approach raise raising
-source sourcing arrange arranging secure access option options route routes place places want wants
-wanting try tries start starts begin short gap gaps shortfall extra outside beyond else other
-another elsewhere yourself yourselves themselves someone somebody anyone anything something usual
-step steps way ways process conversation conversations question grow grows growth growing expand
-expanding invest investing tight tighter stretched pressure slow late pay paid payment payments
-bridge cover covering quickly fast urgent big bigger larger small smaller new owner owners people
-end did done doing make makes take takes tell think feel hear heard deal dealing case cases
-situation situations arise arises show shows showing mean means lead leads main biggest common
-commonly typical rather instead still ever always sometimes yet once before during between without
-within than if but because since until though either whether whom whose why will might may must
-should their here he she him her my me am being had having got give gives given giving at no only
-same very well even again few much off over under down onto around nor leave leaves left run
-runs running dry enough possible cannot says look looks kind right best good help helps helped
-through plan plans planning ahead see sees thinking decide decides choose chooses use uses used
-don't doesn't isn't aren't
-can't that's what's who's there's they're haven't hasn't won't wouldn't couldn't`;
-
 const words = (text: string) => new Set(text.split(/\s+/).filter(Boolean));
 const FRAME_WORDS = words(FRAME);
-const ASKING_WORDS = new Set([...FRAME_WORDS, ...words(ASKING)]);
-/** The two word lists as text, for the prompt: the model is told exactly what the check allows. */
-export const ALLOWED_WORDS = {
-  statement: [...FRAME_WORDS].join(" "),
-  question: [...words(ASKING)].join(" "),
-};
+/** The framing words as text, for the prompt: the model is told exactly what the check allows. */
+export const ALLOWED_WORDS = [...FRAME_WORDS].join(" ");
 
 /** Numbers written as words. "One" is left out: it is also a pronoun. */
 const NUMBER_WORDS =
@@ -83,9 +67,6 @@ const NUMBER_WORDS =
 const SPEAKS_FOR_CAPZY =
   /\b(capzy|we|we'(ll|re|ve|d)|our|ours|us|guarantee\w*|promise\w*|commission|free)\b/i;
 
-const OPEN_QUESTION = /\b(what|how|where|who|which)\b/i;
-const CLOSED_START =
-  /^(do|does|did|is|are|was|were|can|could|would|will|have|has|should|might|may)\b/i;
 // Hyphen-like marks that are not the plain hyphen: figure dash, en dash, em dash, bar, minus.
 const DASH = /[\u2012-\u2015\u2212]/;
 const DOUBLE_QUOTE = /["\u201c\u201d\u00ab\u00bb]/;
@@ -124,12 +105,17 @@ function findQuote(quote: string, pageNumber: number | undefined, pages: SavedPa
 const refuse = (reason: string): LineCheck => ({ ok: false, reason });
 
 /**
- * Checks one answer of the model against the saved pages. Pure. The reason of a refusal is given
- * back to the model once, so it names the word or the rule.
+ * Checks one answer of the model against the saved pages and writes the line. Pure. The reason of
+ * a refusal is given back to the model once, so it names the word or the rule.
  */
-export function verifyOpeningLine(answer: Record<string, unknown>, pages: SavedPage[]): LineCheck {
+export function verifyOpeningLine(
+  answer: Record<string, unknown>,
+  pages: SavedPage[],
+  context: LineContext,
+): LineCheck {
   const parsed = Answer.safeParse(answer);
-  if (!parsed.success) return refuse("the answer needs a quote and a line, both as text");
+  if (!parsed.success)
+    return refuse("the answer needs a quote, a statement and a situation, all as text");
 
   const quoteText = normaliseWhitespace(parsed.data.quote);
   if (quoteText.length < LIMITS.minQuoteChars || quoteText.length > LIMITS.maxQuoteChars)
@@ -141,29 +127,27 @@ export function verifyOpeningLine(answer: Record<string, unknown>, pages: SavedP
   if (addressesTheReader(found.quote))
     return refuse("the quote speaks to the reader instead of describing the firm");
 
-  const line = normaliseWhitespace(parsed.data.line);
-  if (line.length < LIMITS.minLineChars || line.length > LIMITS.maxLineChars)
+  // The situation must be one of ours, and the quote itself must contain one of its trigger words.
+  const situation = situationFor(parsed.data.situation);
+  const supported = situationsInQuote(found.quote);
+  if (!situation || !supported.includes(situation))
     return refuse(
-      `the line must have ${LIMITS.minLineChars} to ${LIMITS.maxLineChars} characters, it has ${line.length}`,
+      supported.length > 0
+        ? `the situation "${parsed.data.situation}" is not supported by the quote; this quote supports only: ${supported.map((s) => s.key).join(", ")}`
+        : `no situation is supported by this quote: choose a quote that names a kind of client or a kind of work from the list`,
     );
-  if (!line.endsWith("?")) return refuse("the line must end with a question mark");
-  if (DASH.test(line)) return refuse("the line must not contain a dash");
-  if (DOUBLE_QUOTE.test(line))
-    return refuse("the line must not contain quotation marks: the quote is shown under it");
 
-  const spoken = plain(line);
-  const sentences = spoken.match(/[^.!?]+[.!?]+/g)?.map((s) => s.trim()) ?? [];
-  if (sentences.length !== 2 || sentences.join(" ").length !== spoken.length)
-    return refuse("the line must be exactly two sentences: a statement, then a question");
-  const [statement, question] = sentences;
-  if (!statement.endsWith(".")) return refuse("the first sentence must be a plain statement");
-  if (!OPEN_QUESTION.test(question) || CLOSED_START.test(question))
-    return refuse("the second sentence must be an open question (what, how, where, who, which)");
+  const statement = plain(normaliseWhitespace(parsed.data.statement));
+  if (DASH.test(statement)) return refuse("the statement must not contain a dash");
+  if (DOUBLE_QUOTE.test(statement))
+    return refuse("the statement must not contain quotation marks: the quote is shown under it");
+  if (!/^[^.!?]+\.$/.test(statement))
+    return refuse("the statement must be exactly one sentence that ends with a full stop");
 
-  const speaksFor = spoken.match(SPEAKS_FOR_CAPZY);
+  const speaksFor = statement.match(SPEAKS_FOR_CAPZY);
   if (speaksFor)
     return refuse(
-      `the line must not speak for Capzy or promise anything (found "${speaksFor[0]}")`,
+      `the statement must not speak for Capzy or promise anything (found "${speaksFor[0]}")`,
     );
 
   const quoteWords = new Set(tokens(found.quote).map((w) => w.toLowerCase().replace(/'s$/, "")));
@@ -171,12 +155,12 @@ export function verifyOpeningLine(answer: Record<string, unknown>, pages: SavedP
 
   // Numbers, as figures or as words, and money or percent signs: only what the quote prints.
   const quoteFigures: string[] = found.quote.match(/\d+/g) ?? [];
-  for (const figure of spoken.match(/\d+/g) ?? [])
+  for (const figure of statement.match(/\d+/g) ?? [])
     if (!quoteFigures.includes(figure)) return refuse(`the number ${figure} is not in the quote`);
-  for (const word of spoken.match(NUMBER_WORDS) ?? [])
+  for (const word of statement.match(NUMBER_WORDS) ?? [])
     if (!quoteWords.has(word.toLowerCase()))
       return refuse(`the number "${word}" is not in the quote`);
-  for (const sign of spoken.match(/[£$€%]/g) ?? [])
+  for (const sign of statement.match(/[£$€%]/g) ?? [])
     if (!found.quote.includes(sign)) return refuse(`"${sign}" is not in the quote`);
 
   // On a website "you" is the firm's client. Said aloud to the accountant it would be the accountant.
@@ -185,27 +169,29 @@ export function verifyOpeningLine(answer: Record<string, unknown>, pages: SavedP
   );
   if (mixedUp)
     return refuse(
-      `in the first sentence "${mixedUp[0]}" would mean the accountant: say "your clients" or "their"`,
+      `in the statement "${mixedUp[0]}" would mean the accountant: say "your clients" or "their"`,
     );
 
-  const parts: [string, Set<string>, string][] = [
-    [statement, FRAME_WORDS, "the first sentence"],
-    [question, ASKING_WORDS, "the question"],
-  ];
-  for (const [sentence, allowed, what] of parts) {
-    const list = tokens(sentence);
-    for (const [index, word] of list.entries()) {
-      const lower = word.toLowerCase();
-      // A name: a capital letter inside a sentence. Only names the quote prints may be said.
-      if (index > 0 && /^[A-Z]/.test(word) && !/^I('|$)/.test(word) && !quoteWords.has(lower))
-        return refuse(`the name "${word}" is not in the quote`);
-      if (lower.length < 3 && !/^[A-Z]{2}$/.test(word)) continue;
-      if (allowed.has(lower) || allowed.has(lower.replace(/'.*$/, ""))) continue;
-      if (inQuote(word, quoteWords, quoteStems)) continue;
-      return refuse(
-        `${what} says "${word}", which the quote does not say: use the words of the quote`,
-      );
-    }
+  for (const [index, word] of tokens(statement).entries()) {
+    const lower = word.toLowerCase();
+    // A name: a capital letter inside the sentence. Only names the quote prints may be said.
+    if (index > 0 && /^[A-Z]/.test(word) && !/^I('|$)/.test(word) && !quoteWords.has(lower))
+      return refuse(`the name "${word}" is not in the quote`);
+    if (lower.length < 3 && !/^[A-Z]{2}$/.test(word)) continue;
+    if (FRAME_WORDS.has(lower) || FRAME_WORDS.has(lower.replace(/'.*$/, ""))) continue;
+    if (inQuote(word, quoteWords, quoteStems)) continue;
+    return refuse(
+      `the statement says "${word}", which the quote does not say: use the words of the quote`,
+    );
   }
-  return { ok: true, quote: found.quote, line, page: found.page };
+
+  const line = `${statement} ${buildQuestion(situation, context.seed, context.helpsRaiseFinance)}`;
+  if (line.length < LIMITS.minLineChars || line.length > LIMITS.maxLineChars)
+    return refuse(
+      `the line must have ${LIMITS.minLineChars} to ${LIMITS.maxLineChars} characters with its question; the statement is too ${line.length < LIMITS.minLineChars ? "short" : "long"}`,
+    );
+  // The question is ours, but the finished line is held to the same rules as a whole.
+  if (!line.endsWith("?") || DASH.test(line) || SPEAKS_FOR_CAPZY.test(line))
+    return refuse("the finished line broke a rule of its own");
+  return { ok: true, quote: found.quote, line, page: found.page, situation: situation.key };
 }

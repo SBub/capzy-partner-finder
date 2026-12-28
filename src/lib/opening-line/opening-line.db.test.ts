@@ -13,8 +13,8 @@ afterAll(() => world.cleanup());
 
 const QUOTE =
   "We prepare cash flow forecasts and management accounts for owner-managed businesses.";
-const LINE =
-  "I saw on your website that you prepare cash flow forecasts for owner-managed businesses. When a forecast shows a gap, what do you usually suggest first?";
+const STATEMENT =
+  "I saw on your website that you prepare cash flow forecasts for owner-managed businesses.";
 const TEXT = `Fernwhistle Books and Tax\n${QUOTE}`;
 
 async function firmWithPage() {
@@ -54,7 +54,13 @@ const saved = async (firmId: string) =>
 describe("the opening line in the database", () => {
   it("is saved once as a website fact with its quote and page, and a repeat asks nothing", async () => {
     const { firmId, pageId } = await firmWithPage();
-    const { client, state } = model({ none: false, quote: QUOTE, page: 1, line: LINE });
+    const { client, state } = model({
+      none: false,
+      quote: QUOTE,
+      page: 1,
+      statement: STATEMENT,
+      situation: "cash_flow",
+    });
     expect(await writeOpeningLine(firmId, { model: client })).toMatchObject({
       kind: "line",
       saved: true,
@@ -64,7 +70,9 @@ describe("the opening line in the database", () => {
     expect(await saved(firmId)).toEqual([
       {
         status: "found",
-        value: LINE,
+        value: expect.stringMatching(
+          /^I saw on your website that you prepare cash flow forecasts for owner-managed businesses\. When a forecast for one of your clients shows .+\?$/,
+        ),
         quote: QUOTE,
         source: "website",
         source_url: "https://fernwhistle-made-up.example/",
@@ -77,9 +85,15 @@ describe("the opening line in the database", () => {
   it("is replaced by a new answer, with the old one kept as replaced", async () => {
     const { firmId } = await firmWithPage();
     await writeOpeningLine(firmId, {
-      model: model({ none: false, quote: QUOTE, page: 1, line: LINE }).client,
+      model: model({
+        none: false,
+        quote: QUOTE,
+        page: 1,
+        statement: STATEMENT,
+        situation: "cash_flow",
+      }).client,
     });
-    const none = model({ none: true, quote: "", page: 0, line: "" }).client;
+    const none = model({ none: true, quote: "", page: 0, statement: "", situation: "" }).client;
     expect(await writeOpeningLine(firmId, { model: none, replace: true })).toMatchObject({
       kind: "none",
       saved: true,
@@ -99,7 +113,9 @@ describe("the opening line in the database", () => {
         {
           key: FACT.webOpeningLine,
           status: "found",
-          value: LINE,
+          value: expect.stringMatching(
+            /^I saw on your website that you prepare cash flow forecasts for owner-managed businesses\. When a forecast for one of your clients shows .+\?$/,
+          ),
           source_url: "https://fernwhistle-made-up.example/",
           quote: "We prepare cash flow forecasts for growing manufacturers.",
           page_snapshot_id: pageId,

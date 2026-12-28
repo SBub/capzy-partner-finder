@@ -115,7 +115,6 @@ async function Call({ params }: Props) {
               fill={fill}
               commission={commission}
               opening={opening}
-              openingAtFirstStep
               under={{ recording: <RecordingAnswer /> }}
             />
           ) : (

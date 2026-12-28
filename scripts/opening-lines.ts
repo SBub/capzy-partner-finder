@@ -89,7 +89,7 @@ async function main() {
       const paid = `$${o.costUsd.toFixed(4)}, ${o.attempts} model call(s)`;
       if (o.kind === "line")
         console.log(
-          `${name}\n    Line:  ${o.line}\n    Quote: "${o.quote}"\n    Page:  ${o.page.url}\n    ${paid}${o.saved ? ", saved" : ""}`,
+          `${name}\n    Line:  ${o.line}\n    Quote: "${o.quote}"\n    Page:  ${o.page.url} (situation: ${o.situation})\n    ${paid}${o.saved ? ", saved" : ""}`,
         );
       else
         console.log(

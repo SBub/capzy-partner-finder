@@ -95,7 +95,7 @@ export async function writeOpeningLine(
   );
   const result = await generateOpeningLine(
     pages,
-    { helpsRaiseFinance: !!finance, financeQuote: finance?.quote },
+    { seed: firmId, helpsRaiseFinance: !!finance, financeQuote: finance?.quote },
     model,
   );
   if (deps.dryRun || result.kind === "error") return { firmId, saved: false, ...result };

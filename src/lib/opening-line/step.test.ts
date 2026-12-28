@@ -15,8 +15,8 @@ const { listFirmIds, writeOpeningLine, writeOpeningLinesStep } = await import(".
 const CITY = "zz-test-place";
 const QUOTE =
   "We prepare cash flow forecasts and management accounts for owner-managed businesses.";
-const LINE =
-  "I saw on your website that you prepare cash flow forecasts for owner-managed businesses. When a forecast shows a gap, what do you usually suggest first?";
+const STATEMENT =
+  "I saw on your website that you prepare cash flow forecasts for owner-managed businesses.";
 const firm = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const page = (n: number) => `00000000-0000-4000-8000-0000000000a${n}`;
 
@@ -57,7 +57,15 @@ function world() {
   );
 }
 
-function countingModel(answer: unknown = { none: false, quote: QUOTE, page: 1, line: LINE }) {
+function countingModel(
+  answer: unknown = {
+    none: false,
+    quote: QUOTE,
+    page: 1,
+    statement: STATEMENT,
+    situation: "cash_flow",
+  },
+) {
   const state = { calls: 0 };
   const model: ModelClient = async () => {
     state.calls += 1;
@@ -83,7 +91,9 @@ describe("the opening lines step of the city search", () => {
       firm_id: firm(1),
       key: "web.opening_line",
       status: "found",
-      value: LINE,
+      value: expect.stringMatching(
+        /^I saw on your website that you prepare cash flow forecasts for owner-managed businesses\. When a forecast for one of your clients shows .+\?$/,
+      ),
       quote: QUOTE,
       page_snapshot_id: page(1),
       source_url: "https://made-up-firm-1.example/",
@@ -120,7 +130,13 @@ describe("the opening lines step of the city search", () => {
   });
 
   it("remembers 'nothing suitable', so the firm is not paid for again", async () => {
-    const { model, state } = countingModel({ none: true, quote: "", page: 0, line: "" });
+    const { model, state } = countingModel({
+      none: true,
+      quote: "",
+      page: 0,
+      statement: "",
+      situation: "",
+    });
     await writeOpeningLinesStep(CITY, 60_000, { model });
     expect(lines().map((f) => [f.status, f.value, f.quote])).toEqual([
       ["not_found", null, null],
@@ -152,7 +168,11 @@ describe("the opening lines step of the city search", () => {
   it("saves nothing in a dry run, and writes again only when replacing is asked for", async () => {
     const { model, state } = countingModel();
     const dry = await writeOpeningLine(firm(1), { model, dryRun: true });
-    expect(dry).toMatchObject({ kind: "line", saved: false, line: LINE });
+    expect(dry).toMatchObject({
+      kind: "line",
+      saved: false,
+      line: expect.stringContaining(STATEMENT),
+    });
     expect(lines()).toHaveLength(0);
     await writeOpeningLine(firm(1), { model });
     await writeOpeningLine(firm(1), { model, replace: true });
