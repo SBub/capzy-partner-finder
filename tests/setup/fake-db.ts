@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  */
 type Row = Record<string, unknown>;
 type Tables = Record<string, Row[]>;
-type RpcAnswer = unknown | { error: string };
+type RpcAnswer = unknown | { error: string; hint?: string };
 export type FakeDb = {
   client: SupabaseClient;
   tables: Tables;
@@ -172,8 +172,10 @@ export function fakeDb(
       rpcCalls.push({ name, args });
       if (!rpc[name]) return { data: null, error: { message: `function ${name} does not exist` } };
       const answer = rpc[name](args, tables);
-      if (typeof answer === "object" && answer !== null && "error" in answer)
-        return { data: null, error: { message: String((answer as { error: unknown }).error) } };
+      if (typeof answer === "object" && answer !== null && "error" in answer) {
+        const { error, hint = null } = answer as { error: unknown; hint?: string | null };
+        return { data: null, error: { message: String(error), hint } };
+      }
       return { data: answer, error: null };
     },
   };

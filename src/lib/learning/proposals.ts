@@ -17,7 +17,7 @@ import {
   parseDraftReply,
   type LearningDeps,
 } from "./llm";
-import { LEARNING_SETTINGS } from "./settings";
+import { LEARNING_SETTINGS, undecidedText } from "./settings";
 
 export type LearningActor = { name: string; role: Role | null };
 
@@ -185,7 +185,10 @@ type ProposalRow = {
   final_lines: string[] | null;
   edited: boolean | null;
   result_version: number | null;
-  /** The version whose calls raised it, once it was carried to a newer one. Null: its own script_version. */
+  /**
+   * The version whose calls raised it, once it was carried to a newer one. Null: its own script_version.
+   * Only a version that starts from a script change in the code carries a suggestion, never a promotion.
+   */
   raised_in_version: number | null;
 };
 
@@ -295,7 +298,8 @@ export type RefreshResult = {
  * that was raised, and not answered, in at least N calls (LEARNING_SETTINGS.proposalMinCalls).
  * Safe to run any number of times: the database allows one suggestion per version and doubt, so a
  * second run only brings the counts and supporting calls of an open suggestion up to date.
- * A suggestion carried over from an older version keeps the counts of the version it was raised on.
+ * A suggestion carried over from an older version (by a script change in the code, never by a promotion)
+ * keeps the counts of the version it was raised on.
  * No doubt, no suggestion. Nothing here changes the script.
  */
 export async function refreshProposals(deps: LearningDeps = {}): Promise<RefreshResult> {
@@ -416,7 +420,7 @@ export type ProposalView = {
   /** approved: decided, and waiting to be promoted. promoted: part of a script version (decision.resultVersion). */
   status: "open" | "approved" | "promoted" | "rejected" | "superseded";
   scriptVersion: number;
-  /** The version whose calls raised it. Older than scriptVersion when it was carried to a newer version. */
+  /** The version whose calls raised it. Older than scriptVersion when a script change in the code carried it to a newer version. */
   raisedInVersion: number;
   doubtType: string;
   /** The doubt as the playbook words it. */
@@ -800,6 +804,7 @@ export type DecisionError =
   | "script_changed"
   | "already_promoted"
   | "nothing_approved"
+  | "suggestions_undecided"
   | "approvals_changed"
   | "text_required"
   | "reason_required"
@@ -838,6 +843,8 @@ const MESSAGES: Record<DecisionError, string> = {
     "A newer script version was started in the meantime. Nothing was changed; look at the page again.",
   already_promoted: "This suggestion is already part of a script version and cannot be changed.",
   nothing_approved: "No approved suggestion is waiting. Nothing was changed.",
+  // Used when the database did not say how many; otherwise undecidedText.
+  suggestions_undecided: "Decide the remaining suggestions to promote.",
   approvals_changed:
     "The approved suggestions changed since you opened this page. Nothing was promoted. Look at the list again.",
   text_required: "Write the words the salesperson should say before approving.",
@@ -914,6 +921,8 @@ export async function withdrawApproval(id: string, actor: LearningActor): Promis
  * version; calls keep the version they started with.
  * `shown`: the version and the suggestions with their wording as the lead saw them. The database
  * compares them with what waits, and changes nothing when they differ.
+ * Refused while a suggestion of that version is open, also one that came after the page was read: the
+ * message says how many are left.
  * Pressing twice, or two leads pressing at once, gives one new version: the second press gets the same
  * version back with created = false.
  */
@@ -975,7 +984,12 @@ export async function promoteApproved(
       })
       .join(" "),
   });
-  if (error) return decisionError(error.message);
+  if (error) {
+    const refusal = decisionError(error.message);
+    if (refusal.error === "suggestions_undecided" && /^[1-9]\d*$/.test(error.hint ?? ""))
+      return { ...refusal, message: undecidedText(Number(error.hint)) };
+    return refusal;
+  }
   const done = data as { version: number; created: boolean; promoted_by: string };
   // Read back, so the confirmation lists what was saved and not what was sent.
   const saved = must(

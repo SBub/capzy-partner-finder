@@ -178,6 +178,24 @@ async function shownOn(line: Line) {
   const waiting = await approvedProposals({ line: line.name });
   return { baseVersion, suggestions: waiting.map((p) => ({ id: p.id, lines: p.addedLines })) };
 }
+/** A new open suggestion, written directly by the app's role as the analysis does. */
+const insertOpen = async (version: number, doubt_type: string) =>
+  db()
+    .from("script_proposal")
+    .insert({
+      script_version: version,
+      doubt_type,
+      step_id: "offer",
+      action: "add_line",
+      proposed_lines: ["made-up"],
+      wording_source: "approved_answer",
+      reason: "made-up",
+      calls_raised: 3,
+      calls_analysed: 3,
+      simulated_calls_raised: 3,
+      simulated_calls_analysed: 3,
+      threshold: 3,
+    });
 /** Everything the newest version of the line says, one spoken sentence per entry. */
 async function spokenIn(line: Line): Promise<string[]> {
   const version = await latestScriptVersion(line.name);
@@ -361,22 +379,7 @@ describe("(c) one open suggestion per script version and doubt", () => {
     const [open] = await openProposals({ line: line.name });
     expect((await approveProposal(open.id, LEAD)).ok).toBe(true);
     expect((await promoteApproved(LEAD, await shownOn(line))).ok).toBe(true);
-    const late = await db()
-      .from("script_proposal")
-      .insert({
-        script_version: line.base,
-        doubt_type: "other_broker",
-        step_id: "offer",
-        action: "add_line",
-        proposed_lines: ["made-up"],
-        wording_source: "approved_answer",
-        reason: "made-up",
-        calls_raised: 3,
-        calls_analysed: 3,
-        simulated_calls_raised: 3,
-        simulated_calls_analysed: 3,
-        threshold: 3,
-      });
+    const late = await insertOpen(line.base, "other_broker");
     expect(late.error).not.toBeNull();
   });
 });
@@ -406,7 +409,7 @@ describe("(d) two leads decide at once", () => {
     }
   }, 120_000);
 
-  it("an approval and a promotion at the same instant, 3 rounds: the approval is in the version or it waits, never lost", async () => {
+  it("an approval and a promotion at the same instant, 3 rounds: the promotion is refused in either order, and the next one takes both approvals, once", async () => {
     for (let round = 0; round < 3; round++) {
       const line = await makeLine();
       await raise(line, COMMISSION);
@@ -420,17 +423,68 @@ describe("(d) two leads decide at once", () => {
         promoteApproved(LEAD, shown),
       ]);
       expect(approved).toMatchObject({ ok: true, approved: true });
-      if (!promoted.ok) {
-        // The approval came first: the list the lead saw was no longer the list that waits.
-        expect(promoted.error).toBe("approvals_changed");
-        expect(await versionsOf(line)).toEqual([line.base]);
-      }
-      const waiting = await approvedProposals({ line: line.name });
-      expect(waiting.map((p) => p.id)).toContain(second.id);
-      // Whoever was first, the next promotion takes it in, once.
-      expect(await promoteApproved(LEAD, await shownOn(line))).toMatchObject({ created: true });
-      expect((await spokenIn(line)).filter((said) => said === words)).toHaveLength(1);
+      // The promotion first: one was undecided. The approval first: the list the lead saw had changed.
+      expect(promoted.ok).toBe(false);
+      if (!promoted.ok)
+        expect(["suggestions_undecided", "approvals_changed"]).toContain(promoted.error);
+      expect(await versionsOf(line)).toEqual([line.base]);
+      const both = await shownOn(line);
+      expect(both.suggestions.map((s) => s.id).sort()).toEqual([first.id, second.id].sort());
+      expect(await promoteApproved(LEAD, both)).toMatchObject({ created: true });
+      const spoken = await spokenIn(line);
+      for (const text of both.suggestions.flatMap((s) => s.lines))
+        expect(spoken.filter((said) => said === text)).toHaveLength(1);
       expect(await approvedProposals({ line: line.name })).toEqual([]);
+    }
+  }, 120_000);
+
+  it("a new suggestion and a promotion at the same instant, 3 rounds: one of the two is refused, and nothing stays open on a replaced version", async () => {
+    for (let round = 0; round < 3; round++) {
+      const line = await makeLine();
+      await raise(line, COMMISSION);
+      const [first] = await openProposals({ line: line.name });
+      expect((await approveProposal(first.id, LEAD)).ok).toBe(true);
+      const shown = await shownOn(line);
+      const [inserted, promoted] = await Promise.all([
+        insertOpen(line.base, "other_broker"),
+        promoteApproved(LEAD, shown),
+      ]);
+      const open = (await proposalsOf(line)).filter((p) => p.status === "open");
+      if (promoted.ok) {
+        expect(inserted.error?.message).toContain("script_changed");
+        expect(await versionsOf(line)).toEqual([line.base, line.base + 1]);
+        expect(open).toEqual([]);
+      } else {
+        expect(promoted.error).toBe("suggestions_undecided");
+        expect(inserted.error).toBeNull();
+        expect(await versionsOf(line)).toEqual([line.base]);
+        expect(open).toMatchObject([{ doubt_type: "other_broker", script_version: line.base }]);
+      }
+    }
+  }, 120_000);
+
+  it("a withdrawal and a promotion at the same instant, 3 rounds: exactly one succeeds", async () => {
+    for (let round = 0; round < 3; round++) {
+      const line = await makeLine();
+      await raise(line, COMMISSION);
+      const [first] = await openProposals({ line: line.name });
+      expect((await approveProposal(first.id, LEAD)).ok).toBe(true);
+      const shown = await shownOn(line);
+      const [withdrawn, promoted] = await Promise.all([
+        withdrawApproval(first.id, LEAD_TWO),
+        promoteApproved(LEAD, shown),
+      ]);
+      const [row] = await proposalsOf(line);
+      if (promoted.ok) {
+        expect(withdrawn).toMatchObject({ ok: false, error: "already_promoted" });
+        expect(await versionsOf(line)).toEqual([line.base, line.base + 1]);
+        expect(row.status).toBe("approved");
+      } else {
+        expect(promoted.error).toBe("suggestions_undecided");
+        expect(withdrawn).toEqual({ ok: true, withdrawn: true });
+        expect(await versionsOf(line)).toEqual([line.base]);
+        expect(row.status).toBe("open");
+      }
     }
   }, 120_000);
 

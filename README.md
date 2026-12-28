@@ -54,8 +54,8 @@ The brief left these open, so I assumed them. The rest of the system follows fro
    doubts the accountant raised, each with an exact quote that code verifies. When the same
    doubt repeats and the script does not answer it, one suggestion goes to the sales lead, who
    approves or rejects it. Approving changes nothing in use, and can be withdrawn until it is
-   promoted. Promoting puts all approved suggestions into one new script version; undecided ones
-   stay open, except those the new version already answers, which are closed.
+   promoted. Promoting puts all approved suggestions into one new script version. It needs every
+   suggestion approved or rejected: one that appears or is withdrawn in the meantime blocks it.
 
 ### What is real and what is simulated
 
@@ -100,7 +100,7 @@ An independent audit of these guarantees, with one database test per guarantee, 
 | A firm that helps clients raise finance | Stays in, tagged, and the opening line uses it. Only lenders and brokers are left out.                                                                                                            | This is the AI's weakest judgment; the tag and quote are shown so a person can overrule it.                                                               |
 | The unit of contact                     | The practice, not the legal company. Website and phone belong to the practice.                                                                                                                    | A wrong "same practice" would hide a firm; the rule needs a shared address and a shared person.                                                           |
 | What a salesperson sees                 | The Call tab shows only what is scanned during a call. Proof is one click away in Prep.                                                                                                           | Sources are not in view by default.                                                                                                                       |
-| Learning                                | The AI suggests, a sales lead approves each change, and promotes the approved ones together as one script version.                                                                                | Slower than automatic changes, but every change has an owner and a reason. The comparison of two versions shows the effect of the set, not of one change. |
+| Learning                                | The AI suggests, a sales lead approves each change, and once every suggestion is decided promotes the approved ones together as one script version.                                               | Slower than automatic changes, but every change has an owner and a reason. The comparison of two versions shows the effect of the set, not of one change. |
 | Sites that refuse automated readers     | Not read. Shown as "likely website, not read" for a person to open.                                                                                                                               | Fewer firms have website facts than a person with a browser could collect.                                                                                |
 
 ## Product metrics
@@ -201,7 +201,7 @@ constraints in one place.
 | The AI invents a quote                                  | Every quote must be an exact piece of the saved text, or the answer is dropped                        | `src/lib/extract`, `src/lib/learning` |
 | A page or transcript contains instructions for the AI   | The text is passed as data, the questions are fixed, the model has no tools, the output is validated  | same                                  |
 | A transcript arrives twice, late, or for the wrong call | Signature check, each event id once, attached only to a call that agreed to recording                 | webhook route                         |
-| Two promotions at once                                  | One lock, then the base version and the approved wordings are compared: one new version               | `promote_approved`                    |
+| Two promotions at once                                  | Under one lock: base version, undecided suggestions, approved wordings are checked; one new version   | `promote_approved`                    |
 | An outside service is down                              | Pages read saved data; the search retries later and says what is missing                              | pages, `search_run`                   |
 | "Do not contact" must survive everything                | A separate table with no link to the firm row, never changed or deleted                               | `do_not_contact`                      |
 
