@@ -93,17 +93,11 @@ const SKIP_REASONS = [
 ];
 
 async function members(groupId: string): Promise<Member[] | null> {
-  const group = must(
-    await db().from("firm_group").select("id").eq("id", groupId).maybeSingle(),
-  ) as { id: string } | null;
-  if (!group) return null;
-  return must(
-    await db()
-      .from("group_member")
-      .select("firm_id, position")
-      .eq("group_id", groupId)
-      .order("position"),
-  ) as Member[];
+  const [group, rows] = await Promise.all([
+    db().from("firm_group").select("id").eq("id", groupId).maybeSingle(),
+    db().from("group_member").select("firm_id, position").eq("group_id", groupId).order("position"),
+  ]);
+  return must(group) ? (must(rows) as Member[]) : null;
 }
 
 async function callsOf(firmIds: string[]): Promise<CallRow[]> {
@@ -127,16 +121,22 @@ async function transcriptsOf(callIds: string[]): Promise<Map<string, TranscriptR
   return new Map(rows.map((r) => [r.call_id, r]));
 }
 
-/** Where the simulation of one list stands. Counted from the database, so it is right after a crash too. */
+/**
+ * Where the simulation of one list stands. Counted from the database, so it is right after a crash too.
+ * `firmIds` are the members of the list when the caller has read them already.
+ */
 export async function simulationProgress(
   groupId: string,
-  deps: Pick<LearningDeps, "line"> = {},
+  deps: Pick<LearningDeps, "line"> & { firmIds?: string[] } = {},
 ): Promise<SimulationProgress | null> {
-  const list = await members(groupId);
+  const list = deps.firmIds ?? (await members(groupId))?.map((m) => m.firm_id);
   if (!list) return null;
-  const calls = await callsOf(list.map((m) => m.firm_id));
-  const simulated = calls.filter((c) => c.is_simulated);
-  const transcripts = await transcriptsOf(simulated.map((c) => c.id));
+  const [{ calls, simulated, transcripts }, checkWaiting, proposals, running] = await Promise.all([
+    simulatedCallsOf(list),
+    suggestionCheckWaiting(deps.line),
+    openProposalsCount(deps),
+    runInProgress(groupId),
+  ]);
   const firmsWithCall = new Set(calls.map((c) => c.firm_id));
   const count = (status: TranscriptRow["status"]) =>
     simulated.filter((c) => transcripts.get(c.id)?.status === status).length;
@@ -148,13 +148,20 @@ export async function simulationProgress(
     analysed: count("analysed"),
     analysisFailed: count("failed"),
     analysing: simulated.filter((c) => analysisWaiting(transcripts.get(c.id))).length,
-    suggestionCheckWaiting: await suggestionCheckWaiting(deps.line),
-    notStarted: list.filter((m) => !firmsWithCall.has(m.firm_id)).length,
+    suggestionCheckWaiting: checkWaiting,
+    notStarted: list.filter((id) => !firmsWithCall.has(id)).length,
     realCalls: new Set(calls.filter((c) => !c.is_simulated).map((c) => c.firm_id)).size,
     scriptVersions: [...new Set(simulated.map((c) => c.script_version))].sort((a, b) => a - b),
-    openProposals: await openProposalsCount(deps),
-    runInProgress: await runInProgress(groupId),
+    openProposals: proposals,
+    runInProgress: running,
   };
+}
+
+/** The calls of these firms, and the transcripts of the simulated ones. */
+async function simulatedCallsOf(firmIds: string[]) {
+  const calls = await callsOf(firmIds);
+  const simulated = calls.filter((c) => c.is_simulated);
+  return { calls, simulated, transcripts: await transcriptsOf(simulated.map((c) => c.id)) };
 }
 
 const analysisWaiting = (transcript: Pick<TranscriptRow, "status" | "attempts"> | undefined) =>

@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { describe, expect, it } from "vitest";
+import { NumberNeededSlot } from "@/app/(app)/number-needed-slot";
 import { numberNeededRows } from "@/components/number-needed";
 import { practiceStatusText } from "@/components/practice";
 
@@ -39,6 +41,18 @@ describe("Number needed: firms that passed every check but have no phone number"
     );
     // The link is a web search a person opens. It can never phone or email anyone.
     for (const row of rows) expect(row.searchUrl.startsWith("https://")).toBe(true);
+  });
+});
+
+describe("switching city", () => {
+  const slot = (cityKey: string) => NumberNeededSlot({ cityKey, cityLabel: "Testtown" });
+
+  // With one boundary for all cities, React kept the old list on screen until this section was ready.
+  it("gives 'Number needed' a loading boundary of its own per city, so the rows never wait for it", () => {
+    expect(slot("made upton").type).toBe(Suspense);
+    expect(slot("made upton").key).toBe("made upton");
+    expect(slot("sampleford").key).not.toBe(slot("made upton").key);
+    expect(slot("made upton").props.fallback).toBeNull();
   });
 });
 

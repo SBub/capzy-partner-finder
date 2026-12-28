@@ -3,7 +3,7 @@
  * A practice takes one place in a list and gets one call. This file decides, from saved facts only,
  * which firms belong together. It is pure: no database, no network.
  */
-import { FACT, type FactRow } from "../facts";
+import { FACT, type RuleFact } from "../facts";
 
 const TITLES = new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sir", "dame"]);
 
@@ -18,7 +18,7 @@ export function personKey(name: string): string | null {
 }
 
 /** The people Companies House shows as active officers or owners of a firm. Companies are not people. */
-export function peopleKeys(facts: Map<string, FactRow>): string[] {
+export function peopleKeys(facts: Map<string, RuleFact>): string[] {
   const keys = new Set<string>();
   for (const [factKey, field] of [
     [FACT.chOfficers, "role"],
