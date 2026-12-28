@@ -175,6 +175,7 @@ export function CallScreen({
     };
   }, [waiting, callId]);
 
+  /** Asks for a new analysis. The state read right after it is "waiting", so the effect above takes over. */
   async function retry() {
     setRetrying(true);
     try {

@@ -3,10 +3,14 @@ import { Button } from "./Button";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AppLink as Link } from "@/components/AppLink";
-import { resetSimulationAction, simulateGroupStepAction } from "@/lib/actions/learning";
+import {
+  resetSimulationAction,
+  simulateGroupStepAction,
+  simulationProgressAction,
+} from "@/lib/actions/learning";
 import type { SimulationProgress } from "@/lib/learning/group";
 import { displayName } from "./names";
-import { resetSummary } from "./screen-text";
+import { resetSummary, stillAnalysing } from "./screen-text";
 import { btn, errorBox, link, okBox } from "./ui";
 
 const SKIP_REASON: Record<string, string> = {
@@ -22,6 +26,9 @@ const item =
   "block w-full px-3 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-mint disabled:text-placeholder disabled:hover:bg-transparent";
 const MAX_ROUNDS = 80;
 const IDLE_ROUNDS = 4;
+/** After the calls: how often the analysis is looked at, and for how long at most. */
+const WATCH_EVERY_MS = 2500;
+const WATCH_FOR_MS = 3 * 60_000;
 
 type Note = { firmId: string; text: string };
 
@@ -48,6 +55,7 @@ export function SimulationControls({
   const [running, setRunning] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [watching, setWatching] = useState(false);
   const [skipped, setSkipped] = useState<Note[]>([]);
   const [problems, setProblems] = useState<Note[]>([]);
   const [details, setDetails] = useState(false);
@@ -80,6 +88,32 @@ export function SimulationControls({
     const timer = setInterval(() => router.refresh(), 4000);
     return () => clearInterval(timer);
   }, [busyElsewhere, running, router]);
+  // The calls are done and their conversations are being analysed in the background: look until that is
+  // over too. Nothing depends on this page; it only waits so that it can say what was found.
+  useEffect(() => {
+    if (!watching) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const until = Date.now() + WATCH_FOR_MS;
+    const look = async () => {
+      const next = await simulationProgressAction(groupId).catch(() => null);
+      if (stopped) return;
+      if (next) setLatest(next);
+      if ((next && !stillAnalysing(next)) || Date.now() >= until) {
+        setWatching(false);
+        setFinished(true);
+        router.refresh();
+        return;
+      }
+      timer = setTimeout(look, WATCH_EVERY_MS);
+    };
+    timer = setTimeout(look, WATCH_EVERY_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [watching, groupId, router]);
+  const analysing = stillAnalysing(progress);
   const busy = running || resetting || busyElsewhere;
   const nameOf = (firmId: string) =>
     names[firmId] ? displayName(names[firmId]) : "A firm outside this list";
@@ -88,6 +122,7 @@ export function SimulationControls({
     if (busy) return;
     setRunning(true);
     setFinished(false);
+    setWatching(false);
     setError(null);
     setMessage(null);
     const seenSkipped = new Map<string, string>();
@@ -109,7 +144,8 @@ export function SimulationControls({
         // The table behind shows the new statuses as they are saved.
         await refreshAndWait();
         if (result.done) {
-          setFinished(true);
+          if (stillAnalysing(result.progress)) setWatching(true);
+          else setFinished(true);
           break;
         }
         idle = result.processed.length === 0 ? idle + 1 : 0;
@@ -131,6 +167,7 @@ export function SimulationControls({
   async function reset() {
     if (running || resetting || busyElsewhere) return;
     setResetting(true);
+    setWatching(false);
     setError(null);
     try {
       const result = await resetSimulationAction(groupId);
@@ -174,6 +211,7 @@ export function SimulationControls({
             {started || busy ? (
               <span>
                 {progress.withResult} of {progress.total} simulated calls done
+                {watching && analysing ? `. ${analysing.now}` : null}
               </span>
             ) : null}
             {hasNotes ? (
@@ -275,7 +313,9 @@ export function SimulationControls({
       ) : null}
       {finished && !running ? (
         <p role="status" className={`${okBox} order-last basis-full`}>
-          {progress.openProposals > 0 ? (
+          {analysing ? (
+            analysing.later
+          ) : progress.openProposals > 0 ? (
             <>
               {progress.openProposals === 1
                 ? "A script improvement was found."

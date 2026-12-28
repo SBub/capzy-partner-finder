@@ -1,14 +1,16 @@
 "use server";
-import { after } from "next/server";
 import { z } from "zod";
 import { trackServer } from "@/lib/analytics/server";
 import { requireActor, type Actor } from "@/lib/auth/server";
-import { processPending, type ProcessResult } from "@/lib/learning/analyse";
+import { notifyDueWork } from "@/lib/background/due";
+import { db, must } from "@/lib/db";
 import {
   resetSimulation,
   simulateGroup,
+  simulationProgress,
   type ResetResult,
   type SimulateGroupResult,
+  type SimulationProgress,
 } from "@/lib/learning/group";
 import {
   approveProposal,
@@ -38,48 +40,36 @@ const isSalesLead = (actor: Actor): boolean => actor.role === "sales_lead";
 
 /**
  * Call page, simulated call with recording agreed: writes the made-up conversation and delivers it by
- * the webhook path. Takes a few seconds (one model call). The analysis starts after the answer is sent;
- * the page reads its state with callLearningAction. Safe to call twice.
+ * the webhook path. Takes a few seconds (one model call). The analysis is background work that the
+ * webhook asks for; the page reads its state with callLearningAction. Safe to call twice.
  */
 export async function simulateCallAction(callId: string): Promise<SimulateCallResult> {
   await requireActor();
   if (!UUID.test(callId))
     return { ok: false, reason: "call_not_found", message: "This call was not found." };
-  const result = await simulateConversation(callId);
-  if (result.ok)
-    after(() =>
-      processPending({ callId, limit: 1 }).then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-  return result;
+  return simulateConversation(callId);
 }
 
 /**
  * Call page, polled while the analysis is not finished. Returns the conversation, the doubts and the
- * analysis state. If the analysis is still waiting, this also starts it after the answer is sent, so a
- * dropped background step never leaves a transcript waiting for ever.
+ * analysis state. It only reads: the background worker and its sweeper see to the work.
  */
 export async function callLearningAction(callId: string): Promise<CallLearning | null> {
   await requireActor();
   if (!UUID.test(callId)) return null;
-  const learning = await getCallLearning(callId);
-  if (learning?.transcript?.status === "received")
-    after(() =>
-      processPending({ callId, limit: 1 }).then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-  return learning;
+  return getCallLearning(callId);
 }
 
-/** "Analyse again" on a call whose analysis failed. Waits for the result (one model call). */
-export async function retryAnalysisAction(callId: string): Promise<ProcessResult | null> {
+/**
+ * "Retry" on a call whose analysis failed: asks the background worker for a new round of attempts and
+ * does not wait for it. asked is false when there is nothing to retry (analysed, waiting or being worked on).
+ */
+export async function retryAnalysisAction(callId: string): Promise<{ asked: boolean } | null> {
   await requireActor();
   if (!UUID.test(callId)) return null;
-  return processPending({ callId, limit: 1 });
+  const asked = must(await db().rpc("request_analysis", { p_call_id: callId })) as boolean;
+  if (asked) await notifyDueWork(callId);
+  return { asked };
 }
 
 /** One step of "Simulate the list". The page calls it again while `done` is false. Sales lead only. */
@@ -96,6 +86,16 @@ export async function simulateGroupStepAction(groupId: string): Promise<Simulate
       is_simulated: true,
     });
   return result;
+}
+
+/** Where the simulation of one list stands. Read while its last conversations are analysed. Sales lead only. */
+export async function simulationProgressAction(
+  groupId: string,
+): Promise<SimulationProgress | null> {
+  const actor = await requireActor();
+  if (!isSalesLead(actor)) return null;
+  if (!UUID.test(groupId)) return null;
+  return simulationProgress(groupId);
 }
 
 /** "Reset the simulation" for one list. Sales lead only. */

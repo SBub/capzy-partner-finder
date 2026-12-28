@@ -9,8 +9,12 @@ export const LEARNING_SETTINGS = {
   maxTranscriptLines: 400,
   maxLineChars: 4_000,
 
-  /** "Simulate the list": firms worked on per request, and the time after which a request stops taking new ones. */
-  simulateBatch: 3,
+  /**
+   * "Simulate the list": firms worked on per request, how many conversations are written at the same
+   * time, and the time after which a request stops taking new ones.
+   */
+  simulateBatch: 10,
+  simulateAtOnce: 5,
   simulateBudgetMs: 35_000,
   /**
    * One run per list: a request holds the list for this long and the next request of the same run
@@ -21,10 +25,17 @@ export const LEARNING_SETTINGS = {
   /** A call back agreed in a simulated call is set this many days after the call. */
   simulatedCallbackDays: 14,
 
-  /** Transcripts analysed per catch-up step. */
-  analyseBatch: 2,
+  /** Transcripts analysed at the same time by the worker. */
+  analysesAtOnce: 5,
   /** A failed analysis is tried again by itself up to this many times; after that a person asks for it. */
   analysisMaxAttempts: 3,
+  /** How long a run holds its transcript or suggestion check. Longer than the slowest model call with its own retries. */
+  claimSeconds: 600,
+
+  /** A request tells the job runner about new work, and waits no longer than this. The sweeper does the rest. */
+  notifyTimeoutMs: 2_000,
+  /** Background work that has waited longer than this means the worker is stuck: the checks page and the log say so. */
+  backgroundWorkLimitSeconds: 300,
 
   /**
    * THE RULE OF THE SIMULATOR, stated openly: when the script version of the call already answers a doubt,

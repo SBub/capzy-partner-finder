@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { fakeDb, type FakeDb } from "../../../tests/setup/fake-db";
+import { runNow } from "../../../tests/setup/run-now";
 import type { ModelClient } from "../extract/model";
 import { SCRIPT_V1 } from "../playbook/script-v1";
-import { processPending, verifyAnalysis } from "./analyse";
+import { analyseTranscript, verifyAnalysis } from "./analyse";
 import type { TranscriptLine } from "./conversation";
 import { LEARNING_SETTINGS } from "./settings";
+import type { Steps } from "./steps";
 
 let database: FakeDb;
 vi.mock("../db", async (original) => ({
@@ -171,36 +173,47 @@ describe("the check between the model's analysis and the database", () => {
   });
 });
 
-describe("the catch-up step that analyses waiting transcripts", () => {
+describe("the analysis of one stored transcript, in steps", () => {
   type Saved = { p_call_id: string; p_doubts: unknown[]; p_rejected: number; p_model: string };
   type Failed = { p_call_id: string; p_reason: string };
   let saved: Saved[];
   let failed: Failed[];
+  /** What every step returned: the job runner keeps these. */
+  let kept: { id: string; result: unknown }[];
+  const steps: Steps = {
+    run: async (id, work) => {
+      const result = await runNow.run(id, work);
+      kept.push({ id, result });
+      return result;
+    },
+  };
 
   const seed = (
-    claimed: { call_id: string; lines: TranscriptLine[] | null; attempts: number }[],
-    waiting = 0,
+    transcript: Record<string, unknown> = {},
+    claim: (tables: FakeDb["tables"]) => unknown[] = () => [{ call_id: "c1" }],
   ) => {
     saved = [];
     failed = [];
+    kept = [];
     database = fakeDb(
       {
-        sales_call: [
-          { id: "c1", actor: "TEST Person A", script_version: 1 },
-          { id: "c2", actor: "TEST Person A", script_version: 1 },
-        ],
+        sales_call: [{ id: "c1", actor: "TEST Person A", script_version: 1 }],
         script_version: [{ version: 1, line: "main", content: SCRIPT_V1 }],
-        call_transcript: Array.from({ length: waiting }, (_, i) => ({
-          call_id: `waiting-${i}`,
-          status: "received",
-        })),
+        call_transcript: [
+          {
+            call_id: "c1",
+            status: "received",
+            attempts: 0,
+            text_deleted_at: null,
+            lines,
+            ...transcript,
+          },
+        ],
       },
       {
-        delete_expired_transcripts: () => 2,
-        claim_transcripts: () => claimed,
-        save_analysis: (args) => (saved.push(args as Saved), null),
+        claim_transcripts: () => claim(database.tables),
+        save_analysis: (args) => (saved.push(args as Saved), true),
         fail_analysis: (args) => (failed.push(args as Failed), null),
-        latest_script_version: () => 1,
       },
     );
   };
@@ -210,17 +223,12 @@ describe("the catch-up step that analyses waiting transcripts", () => {
   const good = JSON.stringify({
     doubts: [doubt(), doubt({ quote: "words nobody said on the call" })],
   });
+  const analyse = (model: ModelClient | null = answering(good)) =>
+    analyseTranscript("c1", steps, { models: { analyse: model } });
 
-  it("saves only the doubts whose quotes were said, counts the dropped ones, and reports what is left", async () => {
-    seed([{ call_id: "c1", lines, attempts: 0 }], 3);
-    const result = await processPending({}, { models: { analyse: answering(good) } });
-    expect(result).toEqual({
-      analysed: 1,
-      failed: 0,
-      stillWaiting: 3,
-      expiredDeleted: 2,
-      proposalsCreated: 0,
-    });
+  it("saves only the doubts whose quotes were said, and counts the dropped ones", async () => {
+    seed();
+    expect(await analyse()).toBe("analysed");
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ p_call_id: "c1", p_rejected: 1 });
     expect(saved[0].p_doubts).toEqual([
@@ -235,49 +243,78 @@ describe("the catch-up step that analyses waiting transcripts", () => {
     expect(failed).toEqual([]);
   });
 
-  it("asks for the usual number of transcripts, or for one call when a person asked for it", async () => {
-    seed([]);
-    await processPending({}, { models: {} });
-    await processPending({ callId: "c2", limit: 1 }, { models: {} });
-    expect(
-      database.rpcCalls.filter((c) => c.name === "claim_transcripts").map((c) => c.args),
-    ).toEqual([
-      {
-        p_limit: LEARNING_SETTINGS.analyseBatch,
-        p_call_id: null,
+  it("claims that one call for longer than the slowest model call takes", async () => {
+    seed();
+    await analyse();
+    expect(database.rpcCalls[0]).toEqual({
+      name: "claim_transcripts",
+      args: {
+        p_limit: 1,
+        p_call_id: "c1",
+        p_lease_seconds: LEARNING_SETTINGS.claimSeconds,
         p_max_attempts: LEARNING_SETTINGS.analysisMaxAttempts,
       },
-      { p_limit: 1, p_call_id: "c2", p_max_attempts: LEARNING_SETTINGS.analysisMaxAttempts },
-    ]);
+    });
+    // Three tries of 60 seconds each in src/lib/extract/model.ts, and the waits between them.
+    expect(LEARNING_SETTINGS.claimSeconds).toBeGreaterThan(240);
+  });
+
+  it("never hands the transcript to the runner: no step returns its lines", async () => {
+    seed();
+    await analyse();
+    expect(kept.map((step) => step.id)).toEqual(["claim", "ask-model", "verify-and-save"]);
+    const everything = JSON.stringify(kept);
+    for (const { text } of lines) expect(everything).not.toContain(text);
   });
 
   it.each([
-    ["the model is not available", { analyse: null }, "OPENROUTER_API_KEY is not set"],
+    ["is analysed already", { status: "analysed" }],
+    ["has no text left", { lines: null, text_deleted_at: "2026-03-04T10:00:00Z" }],
+    ["has no attempts left", { status: "failed", attempts: LEARNING_SETTINGS.analysisMaxAttempts }],
+  ])("does nothing, and claims nothing, when the transcript %s", async (_what, row) => {
+    seed(row);
+    expect(await analyse()).toBe("not_claimed");
+    expect(database.rpcCalls).toEqual([]);
+  });
+
+  it("does nothing when another run has the transcript, or when it is gone", async () => {
+    seed({}, () => []);
+    expect(await analyse()).toBe("not_claimed");
+    seed();
+    database.tables.call_transcript = [];
+    expect(await analyse()).toBe("not_claimed");
+    expect([...saved, ...failed]).toEqual([]);
+  });
+
+  it.each([
+    [
+      "the model is not available",
+      null,
+      "OPENROUTER_API_KEY is not set, so the transcript was not analysed.",
+    ],
     [
       "the model does not answer",
-      { analyse: (async () => ({ ok: false, reason: "TEST timeout" })) as ModelClient },
-      "TEST timeout",
+      (async () => ({ ok: false, reason: "TEST timeout" })) as ModelClient,
+      "The analysis did not work: TEST timeout.",
     ],
-    ["the answer is not JSON", { analyse: answering("I found two doubts.") }, "not valid JSON"],
+    ["the answer is not JSON", answering("I found two doubts."), "not valid JSON"],
     [
       "the answer has a field that was not agreed",
-      { analyse: answering('{"doubts":[],"approve":true}') },
+      answering('{"doubts":[],"approve":true}'),
       "agreed shape",
     ],
     [
       "the model throws",
-      {
-        analyse: (async () => {
-          throw new Error("TEST model crashed");
-        }) as ModelClient,
-      },
-      "TEST model crashed",
+      (async () => {
+        throw new Error("TEST model crashed");
+      }) as ModelClient,
+      "The analysis did not work: TEST model crashed.",
     ],
   ])(
     "marks the transcript as failed with the reason when %s, and saves no doubt",
-    async (_what, models, reason) => {
-      seed([{ call_id: "c1", lines, attempts: 0 }]);
-      expect(await processPending({}, { models })).toMatchObject({ analysed: 0, failed: 1 });
+    async (_what, model, reason) => {
+      seed();
+      expect(await analyse(model)).toBe("failed");
       expect(saved).toEqual([]);
       expect(failed).toHaveLength(1);
       expect(failed[0].p_call_id).toBe("c1");
@@ -285,28 +322,21 @@ describe("the catch-up step that analyses waiting transcripts", () => {
     },
   );
 
-  it("fails a transcript whose text or call is gone, and still analyses the next one", async () => {
-    seed([
-      { call_id: "c1", lines: null, attempts: 0 },
-      { call_id: "gone", lines, attempts: 0 },
-      { call_id: "c2", lines, attempts: 1 },
-    ]);
-    expect(await processPending({}, { models: { analyse: answering(good) } })).toMatchObject({
-      analysed: 1,
-      failed: 2,
+  it.each([
+    ["text", "call_transcript", { lines: null }, "The transcript text is no longer stored."],
+    ["call", "sales_call", { id: "gone" }, "The call no longer exists."],
+  ])("says plainly when the %s went away after the claim", async (_what, table, change, reason) => {
+    seed({}, (tables) => {
+      Object.assign(tables[table][0], change);
+      return [{ call_id: "c1" }];
     });
-    expect(failed.map((f) => [f.p_call_id, f.p_reason])).toEqual([
-      ["c1", "The transcript text is no longer stored."],
-      ["gone", "The call no longer exists."],
-    ]);
-    expect(saved.map((s) => s.p_call_id)).toEqual(["c2"]);
+    expect(await analyse()).toBe("failed");
+    expect(failed).toEqual([{ p_call_id: "c1", p_reason: reason }]);
   });
 
   it("an analysis with no doubt is a normal result, not a failure", async () => {
-    seed([{ call_id: "c1", lines, attempts: 0 }]);
-    expect(
-      await processPending({}, { models: { analyse: answering('{"doubts":[]}') } }),
-    ).toMatchObject({ analysed: 1, failed: 0 });
+    seed();
+    expect(await analyse(answering('{"doubts":[]}'))).toBe("analysed");
     expect(saved[0]).toMatchObject({ p_doubts: [], p_rejected: 0 });
   });
 });

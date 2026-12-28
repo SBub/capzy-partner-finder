@@ -19,7 +19,6 @@ const reach =
   };
 
 vi.mock("@/lib/auth/server", () => ({ requireActor: async () => actor }));
-vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
@@ -27,9 +26,17 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("@/lib/analytics/server", () => ({ trackServer: async () => undefined }));
-vi.mock("@/lib/learning/analyse", () => ({
-  processPending: reach("processPending", { processed: 0 }),
+let nothingToRetry = false;
+vi.mock("@/lib/db", async (original) => ({
+  ...(await original<typeof import("@/lib/db")>()),
+  db: () => ({
+    rpc: async (name: string, args: unknown) => ({
+      data: await reach(name, !nothingToRetry)(args),
+      error: null,
+    }),
+  }),
 }));
+vi.mock("@/lib/background/due", () => ({ notifyDueWork: reach("notifyDueWork", undefined) }));
 vi.mock("@/lib/learning/group", () => ({
   simulateGroup: reach("simulateGroup", {
     ok: true,
@@ -40,6 +47,7 @@ vi.mock("@/lib/learning/group", () => ({
     progress: {},
   }),
   resetSimulation: reach("resetSimulation", { ok: true, callsRemoved: 0 }),
+  simulationProgress: reach("simulationProgress", { analysing: 0 }),
 }));
 vi.mock("@/lib/learning/proposals", () => ({
   approveProposal: reach("approveProposal", {
@@ -98,6 +106,7 @@ const form = (fields: Record<string, string>) => {
 
 beforeEach(() => {
   reached.length = 0;
+  nothingToRetry = false;
   actor = salesperson;
   searchRun = { status: "done" };
 });
@@ -130,6 +139,14 @@ describe("what only a sales lead may do", () => {
     expect(reached).toHaveLength(1);
   });
 
+  it("answers a salesperson who asks where a list's simulation stands with nothing, and a sales lead with the counts", async () => {
+    expect(await learning.simulationProgressAction(ID)).toBeNull();
+    expect(reached).toEqual([]);
+    actor = lead;
+    expect(await learning.simulationProgressAction(ID)).toEqual({ analysing: 0 });
+    expect(reached).toEqual([`simulationProgress(${ID})`]);
+  });
+
   it("refuses a salesperson who tries to make the first list, and lets a sales lead", async () => {
     expect(await search.pickFirstGroupAction({}, form({ cityKey: "testcity" }))).toEqual({
       error: "Only the sales lead can make the list.",
@@ -156,8 +173,19 @@ describe("what every signed-in person may do, salesperson or sales lead", () => 
     ["a sales lead", lead],
   ])("%s may ask for the analysis of one call again", async (_who, person) => {
     actor = person;
-    expect(await learning.retryAnalysisAction(ID)).toEqual({ processed: 0 });
-    expect(reached).toEqual([`processPending({"callId":"${ID}","limit":1})`]);
+    expect(await learning.retryAnalysisAction(ID)).toEqual({ asked: true });
+    expect(reached).toEqual([`request_analysis({"p_call_id":"${ID}"})`, `notifyDueWork(${ID})`]);
+  });
+
+  it("a second press of Retry finds nothing to ask for, and wakes nobody", async () => {
+    nothingToRetry = true;
+    expect(await learning.retryAnalysisAction(ID)).toEqual({ asked: false });
+    expect(reached).toEqual([`request_analysis({"p_call_id":"${ID}"})`]);
+  });
+
+  it("looking at a call only reads it: the page starts no analysis", async () => {
+    await learning.callLearningAction(ID);
+    expect(reached).toEqual([`getCallLearning(${ID})`]);
   });
 });
 
@@ -190,6 +218,7 @@ describe("what is checked before the work starts", () => {
     });
     expect(await learning.callLearningAction("not-an-id")).toBeNull();
     expect(await learning.retryAnalysisAction("not-an-id")).toBeNull();
+    expect(await learning.simulationProgressAction("not-an-id")).toBeNull();
     expect(reached).toEqual([]);
   });
 

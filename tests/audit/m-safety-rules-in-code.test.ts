@@ -68,6 +68,7 @@ describe("M. nothing in the tool can phone, email or message anyone", () => {
       "api.postcodes.io",
       "postcodes.io", // public postcode lookup
       "capzy.com", // a link in the script text
+      "host.docker.internal", // this machine, seen from the local job runner in Docker (scripts/worker-dev.sh)
     ]);
     const hosts = new Set(
       code.flatMap((f) =>

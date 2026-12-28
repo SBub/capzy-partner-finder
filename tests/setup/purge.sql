@@ -91,6 +91,7 @@ insert into t_rule values
   ('transcript_event',      $r$call_id in (select id from t_call) or ((event_id like 'test-%' or (event_id like 'sim-%' and (call_id is null or call_id not in (select id from public.sales_call)))) and event_id not in (select t.event_id from public.call_transcript t where t.call_id not in (select id from t_call)))$r$),
   ('script_proposal',       'id in (select id from t_proposal)'),
   ('sales_call',            'id in (select id from t_call)'),
+  ('suggestion_check',      'script_version in (select version from t_version)'),
   ('script_version',        'version in (select version from t_version)'),
   ('status_change',         $r$firm_id in (select id from t_firm) or (firm_id not in (select id from public.firm) and actor ~ '^(TEST|ZZAUDIT|ZZPGTAP)')$r$),
   ('firm_profile_snapshot', $r$firm_id in (select id from t_firm) or (firm_id not in (select id from public.firm) and (coalesce(snapshot #>> '{firm,company_number}', '') ~ '^(TEST|ZZAUDIT|ZZPGTAP)' or coalesce(snapshot #>> '{firm,name}', '') ~ '^(TEST |Zz Made-Up |Audit Test )'))$r$),
@@ -129,7 +130,7 @@ begin
   -- Children first.
   for r in
     select t.tbl, t.made_up from t_rule t
-     order by array_position(array['script_proposal_call','call_doubt','call_transcript','transcript_event','script_proposal','sales_call','script_version',
+     order by array_position(array['script_proposal_call','call_doubt','call_transcript','transcript_event','script_proposal','sales_call','suggestion_check','script_version',
        'status_change','firm_profile_snapshot','do_not_contact','fact','page_snapshot','firm_office','firm_link','website_lookup','firm_status',
        'simulation_run','group_member','pool_member','firm_group','search_run','firm'], t.tbl)
   loop

@@ -33,8 +33,9 @@ in step with them.
 - Environment overrides, exported EMPTY before `yarn dev` on every run, so that the run's server
   cannot reach a paid outside service or the analytics project whatever the page does:
   `COMPANIES_HOUSE_API_KEY=`, `GOOGLE_PLACES_API_KEY=`, `OPENROUTER_API_KEY=`, `ANTHROPIC_API_KEY=`,
-  `NEXT_PUBLIC_POSTHOG_KEY=`. The app handles each missing key with a plain message. Never export
-  `CALLS_ARE_SIMULATED`.
+  `NEXT_PUBLIC_POSTHOG_KEY=`, `INNGEST_DEV=`, `INNGEST_EVENT_KEY=`, `INNGEST_SIGNING_KEY=`. The app
+  handles each missing key with a plain message; without the `INNGEST_*` values it sends nothing to a
+  job runner, and transcripts are stored and wait. Never export `CALLS_ARE_SIMULATED`.
 - `target_apps` is always empty here; every command runs from the root, unfiltered.
 
 ## Install
@@ -101,6 +102,8 @@ the above on a throwaway database for every pull request.
   `SERVICES_PORT`), written by the engine. Source it; never write, edit or delete it. Fall back to
   3000 only when the file is absent, and then only if nothing answers there.
 - Reserved, never started, stopped or rebound: the local Supabase ports 54321 to 54329.
+- Ports 8288 and 8289 belong to the owner's own job runner (`yarn worker:dev`). Never use, probe or
+  stop it.
 
 ## Protected
 
@@ -110,6 +113,9 @@ The local database holds real search results and the owner's lists. They cannot 
   `supabase link`, `scripts/dev-clean-slate.sh`, or any `supabase` or `psql` command with
   `--linked` or `--db-url`. Never run anything against production, and never read or use
   `.env.production`.
+- Never start `yarn worker:dev` or any other job runner. Its sweeper works on the owner's real rows, and
+  with the empty model key of a run it would mark their transcripts as failed. No run sends an event to
+  a runner either, local or hosted.
 - Never delete, update or truncate a real row, by any route (`docker exec ... psql` included).
   Reading the database is allowed.
 - Migrations are additive only: never drop or rename a table, column or function that existing code
@@ -123,7 +129,7 @@ The local database holds real search results and the owner's lists. They cannot 
   `docker exec supabase_db_app pg_dump -U postgres -d postgres -Fc > <main checkout>/agents/<adw_id>/before-migration.dump`.
   After it is applied the file is frozen: a correction is another new file.
 - Record tables (calls, history, statuses, lists, script versions, the do-not-contact list,
-  transcripts, doubts) are written only through database functions owned by `capzy_records`. A
+  transcripts, doubts, suggestion checks) are written only through database functions owned by `capzy_records`. A
   migration that changes or adds such a function follows the end of
   `20261228249000_records_written_only_through_functions.sql` (`docs/ci.md`).
 - Never print, log, edit or stage `.env.development`, and never open `.env.production`. The one

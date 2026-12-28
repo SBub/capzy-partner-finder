@@ -7,6 +7,7 @@
  *   webhook.ts       the transcript webhook: signature, store once, reject with a reason
  *   simulate.ts      writes one simulated conversation and delivers it through the webhook
  *   analyse.ts       the analysis: one model call, quotes verified in code, retry-safe
+ *   steps.ts         how background work is cut into steps; src/lib/background runs them
  *   proposals.ts     the suggestions for the sales lead: approve, withdraw, reject, and promote the
  *                    approved ones together as the next script version
  *   group.ts         "Simulate the list" and its reset

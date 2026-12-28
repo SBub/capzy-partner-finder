@@ -1,12 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { callsAreSimulated } from "../calls/mode";
 import path from "node:path";
+import { backgroundWorkAge, isLate, waitedText } from "../background/due";
 import type { CheckResult, GroupView, RunChecks } from "../contracts";
 import { db, must } from "../db";
 import { fetchPageText, type FetchLike } from "../extract/fetch-pages";
 import { quoteIsInText } from "../extract/text";
 import { FACT, type FactRow } from "../facts";
 import { currentGroup } from "../pick";
+import { inParallel } from "../in-parallel";
+import { LEARNING_SETTINGS } from "../learning/settings";
 import { allRows, chunks, loadCurrentFacts, loadFirms, type FirmRow } from "../pick/data";
 import { SEARCH_SETTINGS } from "../search/settings";
 import { PLACES_ONLY_NAME } from "../search/store";
@@ -151,19 +154,6 @@ async function quotesInSavedPages(ctx: Ctx): Promise<Outcome> {
 }
 
 // 3 -------------------------------------------------------------------------
-async function inParallel<T>(
-  items: T[],
-  limit: number,
-  work: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) await work(items[next++]);
-    }),
-  );
-}
-
 async function sourcesReopened(ctx: Ctx): Promise<Outcome> {
   if (!ctx.group) return NO_GROUP;
   const byFirm = await loadCurrentFacts(ctx.firmIds);
@@ -692,6 +682,19 @@ async function transcriptsProcessedOnce(ctx: Ctx): Promise<Outcome> {
   };
 }
 
+// 11 ------------------------------------------------------------------------
+/** Analyses and suggestion checks run in the background. This is how a stuck worker is seen. It is about the whole tool, not one city. */
+async function backgroundWorkOnTime(): Promise<Outcome> {
+  const age = await backgroundWorkAge();
+  const aside =
+    age.setAside > 0
+      ? ` ${age.setAside} ${age.setAside === 1 ? "analysis was" : "analyses were"} set aside after ${LEARNING_SETTINGS.analysisMaxAttempts} failed attempts; Retry on the call's page asks for ${age.setAside === 1 ? "it" : "one"} again.`
+      : "";
+  if (age.oldestSeconds === null) return { status: "pass", detail: `Nothing is waiting.${aside}` };
+  const waited = `The oldest item, ${age.oldestKind === "suggest" ? "a check for suggestions" : "the analysis of a transcript"}, has waited ${waitedText(age.oldestSeconds)}; ${age.waiting} waiting in all.`;
+  return { status: isLate(age) ? "fail" : "pass", detail: `${waited}${aside}` };
+}
+
 /** Same as `runChecks`, with the network and the repo folder replaceable. Tests use this. */
 export async function runChecksWith(cityKey: string, deps: CheckDeps = {}): Promise<CheckResult[]> {
   const group = await currentGroup(cityKey);
@@ -760,6 +763,11 @@ export async function runChecksWith(cityKey: string, deps: CheckDeps = {}): Prom
       id: "transcript_once",
       title: "The same transcript sent twice is processed once",
       run: () => transcriptsProcessedOnce(ctx),
+    },
+    {
+      id: "background_work_waiting",
+      title: `No background work has been waiting for more than ${waitedText(LEARNING_SETTINGS.backgroundWorkLimitSeconds)}`,
+      run: () => backgroundWorkOnTime(),
     },
   ];
   const results: CheckResult[] = [];
