@@ -1,4 +1,5 @@
 import { displayActor } from "@/lib/auth/actor-name";
+import type { GroupView } from "@/lib/contracts";
 import { db, must } from "@/lib/db";
 import { FACT, type FactRow } from "@/lib/facts";
 import { currentGroup } from "@/lib/pick";
@@ -137,20 +138,23 @@ export function describeStatus(
   return { statusKey: key, statusText: STATUS_LABEL[key] ?? status.status, notesMissing: false };
 }
 
-/** The current group of up to 20 for a city, read only from the database. */
-export async function getFirmList(cityKey: string): Promise<FirmList | null> {
-  const group = await currentGroup(cityKey);
+/**
+ * The current group of up to 20 for a city, read only from the database.
+ * `known` is the answer of `currentGroup` for this city when the caller has it already.
+ */
+export async function getFirmList(
+  cityKey: string,
+  known?: GroupView | null,
+): Promise<FirmList | null> {
+  const group = known === undefined ? await currentGroup(cityKey) : known;
   if (!group) return null;
   const ids = group.members.map((m) => m.firmId);
-  const groupRow = must(
-    await db().from("firm_group").select("is_demo").eq("id", group.groupId).maybeSingle(),
-  ) as { is_demo: boolean } | null;
   const base = {
     groupId: group.groupId,
     seq: group.seq,
     rulesVersion: group.rulesVersion,
     note: group.note,
-    isDemo: groupRow?.is_demo ?? false,
+    isDemo: false, // `currentGroup` returns real groups only
   };
   if (ids.length === 0) return { ...base, rows: [] };
 

@@ -1,4 +1,4 @@
-import { FACT, SECTOR_LABEL, SECTORS, type FactRow, type SectorId } from "../facts";
+import { FACT, SECTOR_LABEL, SECTORS, type FactKey, type RuleFact, type SectorId } from "../facts";
 import { SEARCH_SETTINGS } from "../search/settings";
 import type { FirmRow } from "./data";
 import { groupPractices, peopleKeys } from "./practice";
@@ -56,10 +56,34 @@ export function parseListRules(settings: unknown): ListRules {
   };
 }
 
+/**
+ * Every fact the rules read, here, in practice.ts and in phone.ts. Only these are loaded for a city:
+ * a rule that reads another key must add it to this list, or it will never find it.
+ */
+export const LIST_FACT_KEYS: readonly FactKey[] = [
+  FACT.chStatus,
+  FACT.chSicCodes,
+  FACT.chIncorporatedOn,
+  FACT.chOfficers,
+  FACT.chOwners,
+  FACT.sharedOffice,
+  FACT.estClients,
+  FACT.estClientsInSectors,
+  FACT.webIsPractice,
+  FACT.webSectors,
+  FACT.webBody,
+  FACT.webFinanceOffer,
+  FACT.webNationalChain,
+  FACT.webLenderOrBroker,
+  FACT.webPhone,
+  FACT.callable,
+];
+
 /** Everything the rules look at for one firm. All of it comes from saved rows. */
 export type Candidate = {
   firm: FirmRow;
-  facts: Map<string, FactRow>;
+  /** The current facts of the firm, by key. Only the keys of `LIST_FACT_KEYS`. */
+  facts: Map<string, RuleFact>;
   status: string;
   inEarlierGroup: boolean;
   isExistingPartner: boolean;
@@ -78,7 +102,7 @@ export type Candidate = {
   callable?: "map_listing" | "none" | "not_checked";
 };
 
-function found(c: Candidate, key: string): FactRow | null {
+function found(c: Candidate, key: string): RuleFact | null {
   const f = c.facts.get(key);
   return f && f.status === "found" ? f : null;
 }

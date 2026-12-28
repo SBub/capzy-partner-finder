@@ -73,3 +73,6 @@ export type FactRow = {
   removed_at: string | null;
   removed_reason: string | null;
 };
+
+/** What the list rules may read of a fact. Its quote and source are not loaded for a whole city. */
+export type RuleFact = Pick<FactRow, "key" | "status" | "value">;

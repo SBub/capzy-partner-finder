@@ -126,6 +126,12 @@ describe("where the simulation of one list stands", () => {
     });
   });
 
+  it("is the same when the caller passes the members it has already read", async () => {
+    database = seed();
+    const firmIds = [1, 2, 3, 4, 5].map((n) => `firm-${n}`);
+    expect(await simulationProgress("g1", { firmIds })).toEqual(await simulationProgress("g1"));
+  });
+
   it("is nothing for a list that does not exist", async () => {
     database = seed();
     expect(await simulationProgress("made-up-group")).toBeNull();

@@ -1,7 +1,6 @@
 import { Suspense, type ReactNode } from "react";
 import { FirmTable } from "@/components/FirmTable";
 import { FirmsToolbar } from "@/components/FirmsToolbar";
-import { NumberNeeded } from "@/components/NumberNeeded";
 import {
   MissingSources,
   PickFirstGroupButton,
@@ -12,11 +11,8 @@ import { FirmsListSkeleton } from "@/components/Skeleton";
 import { TrackOnMount } from "@/components/Tracking";
 import { card, statusLine } from "@/components/ui";
 import { requireActor } from "@/lib/auth/server";
-import type { SearchRunView } from "@/lib/contracts";
-import { getCities, getFirmList, type FirmList } from "@/lib/queries/firms";
-import { simulationProgress, type SimulationProgress } from "@/lib/learning";
-import { numberNeeded } from "@/lib/pick";
-import { getSearchRun } from "@/lib/search";
+import { loadFirmsPage } from "@/lib/queries/firms-page";
+import { NumberNeededSlot } from "./number-needed-slot";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -32,8 +28,10 @@ async function CityList({ searchParams }: Props) {
   const actor = await requireActor();
   const params = await searchParams;
   const asked = typeof params.city === "string" ? params.city.trim().slice(0, 80) : "";
-  const cities = await getCities();
-  const cityKey = asked || cities[0]?.cityKey || "";
+  // Read from our own database only, so it still shows when outside services are down.
+  const { cities, cityKey, run, list, readError, simulation } = await loadFirmsPage(asked, {
+    simulation: actor.role === "sales_lead", // only a sales lead runs the simulated calls of a list
+  });
 
   if (!cityKey) {
     return (
@@ -46,28 +44,9 @@ async function CityList({ searchParams }: Props) {
     );
   }
 
-  // Everything below is read from our own database only, so it still shows when outside services are down.
-  let run: SearchRunView | null = null;
-  let list: FirmList | null = null;
-  let readError: string | null = null;
-  try {
-    [run, list] = await Promise.all([getSearchRun(cityKey), getFirmList(cityKey)]);
-  } catch (error) {
-    readError = error instanceof Error ? error.message : "unknown error";
-  }
-  // Only a sales lead runs the simulated calls of a list. The list still shows when this cannot be read.
-  let simulation: SimulationProgress | null = null;
-  let simulationBusy = false;
-  if (list && actor.role === "sales_lead") {
-    try {
-      simulation = await simulationProgress(list.groupId);
-      // Someone else holds the run of this list (the lease in the database says so).
-      simulationBusy =
-        simulation?.runInProgress != null && simulation.runInProgress.by !== actor.name;
-    } catch {
-      simulation = null;
-    }
-  }
+  // Someone else holds the run of this list (the lease in the database says so).
+  const simulationBusy =
+    simulation?.runInProgress != null && simulation.runInProgress.by !== actor.name;
   const cityLabel =
     run?.cityLabel ?? cities.find((c) => c.cityKey === cityKey)?.cityLabel ?? cityKey;
   const notesMissing = list?.rows.filter((row) => row.notesMissing).length ?? 0;
@@ -171,22 +150,7 @@ async function CityList({ searchParams }: Props) {
           props={{ city_key: cityKey, firms: notesMissing, is_demo: list.isDemo }}
         />
       ) : null}
-      {list.isDemo ? null : (
-        <Suspense fallback={null}>
-          <NumberNeededSection cityKey={cityKey} cityLabel={cityLabel} />
-        </Suspense>
-      )}
+      {list.isDemo ? null : <NumberNeededSlot cityKey={cityKey} cityLabel={cityLabel} />}
     </section>
   );
-}
-
-/** Firms left out of the 20 only because no phone number was found. Loaded after the list; shows nothing when there are none. */
-async function NumberNeededSection({ cityKey, cityLabel }: { cityKey: string; cityLabel: string }) {
-  let firms: Awaited<ReturnType<typeof numberNeeded>> = [];
-  try {
-    firms = await numberNeeded(cityKey, 200);
-  } catch {
-    firms = []; // secondary: the list above does not depend on it
-  }
-  return <NumberNeeded firms={firms} cityLabel={cityLabel} />;
 }

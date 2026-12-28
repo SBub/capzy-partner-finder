@@ -24,55 +24,35 @@ const CODE_CHANGE_BY = "code change";
 
 let seeded = false;
 
+/** The starting versions of the list rules. A rule change is a new row; earlier versions are never rewritten. */
+const STARTING_LIST_RULES = [
+  {
+    version: 1,
+    settings: LIST_RULES_V1,
+    change_summary: "Starting rules: 10 solo and 10 small teams, all sectors equal, no minimum.",
+  },
+  { version: 2, settings: LIST_RULES_V2, change_summary: PHONE_RULE_TEXT },
+  { version: 3, settings: LIST_RULES_V3, change_summary: FINANCE_RULE_TEXT },
+  { version: 4, settings: LIST_RULES_V4, change_summary: LARGER_FIRM_RULE_TEXT },
+].map((row) => ({ ...row, approved_by: STARTING_VERSION_BY }));
+
 /** Inserts script version 1 and list rules versions 1 to 4 if they are missing. An existing version is never touched. */
 export const ensureSeed: EnsureSeed = async () => {
   if (seeded) return;
+  // The list rules and the script do not depend on each other. Seeded only when both succeeded.
+  await Promise.all([seedListRules(), seedScript()]);
+  seeded = true;
+};
+
+async function seedListRules(): Promise<void> {
   must(
-    await db().from("list_rules_version").upsert(
-      {
-        version: 1,
-        settings: LIST_RULES_V1,
-        change_summary:
-          "Starting rules: 10 solo and 10 small teams, all sectors equal, no minimum.",
-        approved_by: STARTING_VERSION_BY,
-      },
-      { onConflict: "version", ignoreDuplicates: true },
-    ),
+    await db()
+      .from("list_rules_version")
+      .upsert(STARTING_LIST_RULES, { onConflict: "version", ignoreDuplicates: true }),
   );
-  // A rule change is a new row. Earlier versions are never rewritten.
-  must(
-    await db().from("list_rules_version").upsert(
-      {
-        version: 2,
-        settings: LIST_RULES_V2,
-        change_summary: PHONE_RULE_TEXT,
-        approved_by: STARTING_VERSION_BY,
-      },
-      { onConflict: "version", ignoreDuplicates: true },
-    ),
-  );
-  must(
-    await db().from("list_rules_version").upsert(
-      {
-        version: 3,
-        settings: LIST_RULES_V3,
-        change_summary: FINANCE_RULE_TEXT,
-        approved_by: STARTING_VERSION_BY,
-      },
-      { onConflict: "version", ignoreDuplicates: true },
-    ),
-  );
-  must(
-    await db().from("list_rules_version").upsert(
-      {
-        version: 4,
-        settings: LIST_RULES_V4,
-        change_summary: LARGER_FIRM_RULE_TEXT,
-        approved_by: STARTING_VERSION_BY,
-      },
-      { onConflict: "version", ignoreDuplicates: true },
-    ),
-  );
+}
+
+async function seedScript(): Promise<void> {
   // Script versions are records: the app's role cannot write the table. The starting version is
   // put there by a database function that only ever adds version 1, and only when it is missing.
   must(
@@ -82,8 +62,7 @@ export const ensureSeed: EnsureSeed = async () => {
     }),
   );
   await correctStartingScript();
-  seeded = true;
-};
+}
 
 /**
  * Brings the stored starting script in line with SCRIPT_V1 when its wording was corrected before any use.
