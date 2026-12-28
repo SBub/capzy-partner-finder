@@ -155,6 +155,7 @@ async function analysedCall(
   return { firmId: firm.id, callId };
 }
 
+/** A made-up list. The list rules version is the starting one, seeded before the run (tests/setup/seed-before-run.ts). */
 async function makeGroup(firmIds: string[]): Promise<string> {
   const rules = must(
     await db().from("list_rules_version").select("version").order("version").limit(1).single(),
