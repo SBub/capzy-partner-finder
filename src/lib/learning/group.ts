@@ -1,5 +1,5 @@
 import { db, must } from "../db";
-import { processPending } from "./analyse";
+import { inParallel } from "../in-parallel";
 import type { LearningDeps } from "./llm";
 import { latestScriptVersion, openProposalsCount, type LearningActor } from "./proposals";
 import { LEARNING_SETTINGS } from "./settings";
@@ -35,6 +35,10 @@ export type SimulationProgress = {
   withResult: number;
   analysed: number;
   analysisFailed: number;
+  /** Transcripts the background worker still has to analyse, those that failed and will be tried again included. */
+  analysing: number;
+  /** True while a check for new suggestions is owed for the script in use. Until it is done, "no suggestion" is not an answer. */
+  suggestionCheckWaiting: boolean;
   /** Firms with no call yet. Some of them may not be callable; those are listed as skipped by a run. */
   notStarted: number;
   /** Firms that have a call that is not simulated: never touched here. */
@@ -64,7 +68,6 @@ export type SimulateGroupResult =
         persona: string;
         result: string | null;
         written: string | null;
-        analysis: "analysed" | "failed" | "waiting";
       }[];
       /** Firms the call rules refused, with the rule's name: firm_taken, called_today, do_not_contact, do_not_call, practice_already_contacted, already_called. */
       skipped: { firmId: string; reason: string }[];
@@ -144,12 +147,30 @@ export async function simulationProgress(
     withResult: simulated.filter((c) => c.ended_at !== null).length,
     analysed: count("analysed"),
     analysisFailed: count("failed"),
+    analysing: simulated.filter((c) => analysisWaiting(transcripts.get(c.id))).length,
+    suggestionCheckWaiting: await suggestionCheckWaiting(deps.line),
     notStarted: list.filter((m) => !firmsWithCall.has(m.firm_id)).length,
     realCalls: new Set(calls.filter((c) => !c.is_simulated).map((c) => c.firm_id)).size,
     scriptVersions: [...new Set(simulated.map((c) => c.script_version))].sort((a, b) => a - b),
     openProposals: await openProposalsCount(deps),
     runInProgress: await runInProgress(groupId),
   };
+}
+
+const analysisWaiting = (transcript: Pick<TranscriptRow, "status" | "attempts"> | undefined) =>
+  transcript?.status === "received" ||
+  (transcript?.status === "failed" && transcript.attempts < LEARNING_SETTINGS.analysisMaxAttempts);
+
+async function suggestionCheckWaiting(line?: string): Promise<boolean> {
+  const rows = must(
+    await db()
+      .from("suggestion_check")
+      .select("id")
+      .eq("script_version", await latestScriptVersion(line))
+      .is("done_at", null)
+      .limit(1),
+  ) as { id: string }[];
+  return rows.length > 0;
 }
 
 /** The fresh lease on this list's run, if there is one. */
@@ -165,32 +186,32 @@ async function runInProgress(groupId: string): Promise<SimulationProgress["runIn
   return { by: row.run_by, until: row.expires_at };
 }
 
-/** A call started by "Simulate the list" that still has a stage to do. Pure. */
+/**
+ * A call started by "Simulate the list" that has no transcript or no result yet. Its analysis is not a
+ * stage of the run: the background worker does it. Pure.
+ */
 export function unfinished(
   call: Pick<CallRow, "auto_run" | "is_simulated" | "result" | "ended_at">,
-  transcript: Pick<TranscriptRow, "status" | "attempts"> | undefined,
+  hasTranscript: boolean,
 ): boolean {
   if (!call.auto_run || !call.is_simulated || call.result === "not_recorded") return false;
-  if (!transcript) return true;
-  if (call.ended_at === null) return true;
-  return (
-    transcript.status === "received" ||
-    (transcript.status === "failed" && transcript.attempts < LEARNING_SETTINGS.analysisMaxAttempts)
-  );
+  return !hasTranscript || call.ended_at === null;
 }
 
 /**
  * "SIMULATE THE LIST". For each firm of the list that has no call yet: start a simulated call through the
  * normal call rules, write and deliver its conversation through the webhook, save the result the made-up
- * accountant's answers imply, analyse the transcript. Nobody is phoned.
+ * accountant's answers imply. Nobody is phoned. The transcripts are analysed by the background worker,
+ * like any other; simulationProgress says how many still wait.
  *
- * One request does a few firms (LEARNING_SETTINGS.simulateBatch, or `limit`) and says what is left; the
- * screen asks again until `done`. A serverless request must not run twenty model calls in one go.
+ * One request does a batch of firms (LEARNING_SETTINGS.simulateBatch, or `limit`) and says what is left;
+ * the screen asks again until `done`. The calls are started one after another, a quick database step that
+ * applies the call rules; the conversations are then written a few at a time (simulateAtOnce).
  *
  * Safe to press twice, and safe if a request dies half-way: every stage reads from the database what is
  * already there. A started call is never started again (the database refuses a second call for the
- * practice), a delivered transcript is a duplicate the second time, a saved result cannot be saved twice,
- * and an analysed transcript is not analysed again.
+ * practice), a delivered transcript is a duplicate the second time, and a saved result cannot be saved
+ * twice.
  *
  * One run per list at a time: each request takes or renews a lease on the list in the database
  * (claim_simulation_run). While one lead's lease is fresh, another lead's request is answered
@@ -243,28 +264,14 @@ export async function simulateGroup(
   const skipped: { firmId: string; reason: string }[] = [];
   const problems: { firmId: string; message: string }[] = [];
 
-  const advance = async (call: CallRow) => {
-    try {
-      processed.push(await advanceCall(call, deps));
-    } catch (error) {
-      problems.push({
-        firmId: call.firm_id,
-        message: error instanceof Error ? error.message : "unknown error",
-      });
-    }
-  };
+  // The calls this request works on: first those an earlier request left half-way.
+  const batch = calls.filter((c) => unfinished(c, transcripts.has(c.id))).slice(0, limit);
 
-  // 1. Finish what an earlier request left half-way.
-  for (const call of calls.filter((c) => unfinished(c, transcripts.get(c.id)))) {
-    if (processed.length + problems.length >= limit || outOfTime()) break;
-    await advance(call);
-  }
-
-  // 2. Start firms that have no call at all, in list order.
+  // Then firms that have no call at all, in list order.
   const firmsWithCall = new Set(calls.map((c) => c.firm_id));
   const version = await latestScriptVersion(deps.line);
   for (const member of list) {
-    if (processed.length + problems.length >= limit || outOfTime()) break;
+    if (batch.length + problems.length >= limit || outOfTime()) break;
     if (firmsWithCall.has(member.firm_id)) continue;
     const started = await db().rpc("start_simulated_call", {
       p_firm_id: member.firm_id,
@@ -278,7 +285,7 @@ export async function simulateGroup(
       continue;
     }
     firmsWithCall.add(member.firm_id);
-    await advance({
+    batch.push({
       id: String(started.data),
       firm_id: member.firm_id,
       actor: actor.name,
@@ -292,7 +299,17 @@ export async function simulateGroup(
     });
   }
 
-  // Suggestions are brought up to date by the analysis step itself (processPending), after each analysed call.
+  await inParallel(batch, LEARNING_SETTINGS.simulateAtOnce, async (call) => {
+    if (outOfTime()) return; // started and saved: the next request writes its conversation
+    try {
+      processed.push(await advanceCall(call, deps));
+    } catch (error) {
+      problems.push({
+        firmId: call.firm_id,
+        message: error instanceof Error ? error.message : "unknown error",
+      });
+    }
+  });
 
   // What is left, read again from the database.
   const after = await callsOf(firmIds);
@@ -300,7 +317,7 @@ export async function simulateGroup(
   const withCall = new Set(after.map((c) => c.firm_id));
   const refused = new Set(skipped.map((s) => s.firmId));
   const remaining =
-    after.filter((c) => unfinished(c, afterTranscripts.get(c.id))).length +
+    after.filter((c) => unfinished(c, afterTranscripts.has(c.id))).length +
     list.filter((m) => !withCall.has(m.firm_id) && !refused.has(m.firm_id)).length;
   // Finished: the lease goes back at once. Not finished: it stays until the next request renews it.
   if (remaining === 0)
@@ -338,23 +355,12 @@ async function advanceCall(
       throw new Error(saved.error.message);
   }
 
-  const done = await processPending({ callId: call.id, limit: 1 }, deps);
-  const state = must(
-    await db().from("call_transcript").select("status").eq("call_id", call.id).single(),
-  ) as { status: string };
-  const analysis =
-    state.status === "analysed"
-      ? "analysed"
-      : done.failed > 0 || state.status === "failed"
-        ? "failed"
-        : "waiting";
   return {
     firmId: call.firm_id,
     callId: call.id,
     persona: plan.persona.id,
     result,
     written: simulated.written,
-    analysis,
   };
 }
 

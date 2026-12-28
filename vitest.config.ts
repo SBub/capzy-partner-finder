@@ -14,6 +14,15 @@ const DB_TESTS = [
   "src/lib/search/engine.test.ts",
   "src/lib/search/steps.test.ts",
 ];
+// No test talks to the job runner, local or hosted. The network guard lets this machine through, so a key
+// or INNGEST_DEV from .env.development would send made-up rows to the developer's own worker. With these
+// empty the client refuses to send before any request.
+const NO_JOB_RUNNER = {
+  INNGEST_DEV: "",
+  INNGEST_EVENT_KEY: "",
+  INNGEST_SIGNING_KEY: "",
+  INNGEST_BASE_URL: "",
+};
 const ALL_TESTS = ["src/**/*.test.ts", "tests/**/*.test.ts"];
 
 export default defineConfig({
@@ -39,6 +48,7 @@ export default defineConfig({
           // Not a real address: a unit test that reaches for the database fails at once, with the
           // message of no-outside-network.ts, instead of quietly using the local one.
           env: {
+            ...NO_JOB_RUNNER,
             SUPABASE_URL: "http://no-database-in-unit-tests.invalid",
             SUPABASE_SECRET_KEY: "no-database-in-unit-tests",
           },
@@ -49,6 +59,7 @@ export default defineConfig({
         test: {
           name: "db",
           include: DB_TESTS,
+          env: NO_JOB_RUNNER,
           setupFiles: ["tests/setup/no-outside-network.ts", "tests/setup/db.ts"],
           // Before the run, the starting script and list rules are seeded, as the app does on first
           // use. After the run, the made-up rows are removed by the database owner (see the files).

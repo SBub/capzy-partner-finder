@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { safeEqual } from "../auth/session";
+import { notifyDueWork } from "../background/due";
 import { db } from "../db";
 import { UUID } from "../queries/format";
 import { LEARNING_SETTINGS } from "./settings";
@@ -91,19 +92,27 @@ export type WebhookResponse = {
  * (receive_transcript). Answers:
  *   401  signature missing, wrong, or older than 5 minutes: nothing is stored
  *   400  the body cannot be read and carries no usable event id: nothing is stored
- *   200  stored | duplicate (nothing done) | rejected (remembered with its reason; a delivery for an
- *        unknown call is answered and not kept)
+ *   200  stored | duplicate (nothing done; reason same_content when the call's transcript came before
+ *        under another event id) | rejected (remembered with its reason; a delivery for an unknown call
+ *        is answered and not kept)
  *   409  rejected because the recording question of the call is not answered yet: not remembered,
  *        the same delivery is accepted when it is sent again after "agreed"
  * A rejection is answered with 200 on purpose: the decision is final, and a sender that gets an error
  * would only send the same transcript again.
+ *
+ * "Stored" also means: the analysis is owed, and the database knows it. The background worker is told
+ * about it here, the one place every transcript passes, simulated or not (`notify`; tests pass their own).
+ * When it cannot be told, the answer stays the same and the sweeper sends the work.
  */
-export async function handleTranscriptWebhook(input: {
-  rawBody: string;
-  timestamp: string | null | undefined;
-  signature: string | null | undefined;
-  now?: Date;
-}): Promise<WebhookResponse> {
+export async function handleTranscriptWebhook(
+  input: {
+    rawBody: string;
+    timestamp: string | null | undefined;
+    signature: string | null | undefined;
+    now?: Date;
+  },
+  notify: (callId: string) => Promise<void> = notifyDueWork,
+): Promise<WebhookResponse> {
   if (Buffer.byteLength(input.rawBody, "utf8") > LEARNING_SETTINGS.maxWebhookBytes) {
     return { httpStatus: 413, body: { ok: false, status: "too_large" } };
   }
@@ -147,10 +156,12 @@ export async function handleTranscriptWebhook(input: {
     body.occurred_at && !Number.isNaN(new Date(body.occurred_at).getTime())
       ? new Date(body.occurred_at).toISOString()
       : null;
-  return answer(
+  const response = answer(
     await receive(body.event_id, callId, body.source, occurredAt, body.transcript, body.meta ?? {}),
     callId,
   );
+  if (response.outcome?.status === "stored") await notify(response.outcome.callId);
+  return response;
 }
 
 type Received = {

@@ -63,7 +63,13 @@ const passes = (res: Response) => res.headers.get("x-middleware-next") === "1";
 
 describe("J. no page and no API address opens without the password", () => {
   const all = routes();
-  const WEBHOOK = "/api/webhooks/transcript"; // open by design for a signed POST; not part of this review
+  // Open by design, each behind a signature of its own; not part of this review.
+  const OPEN = [
+    "POST /api/webhooks/transcript",
+    "GET /api/inngest",
+    "POST /api/inngest",
+    "PUT /api/inngest",
+  ];
 
   it("the route list was found", () => {
     expect(all.map((r) => r.url)).toEqual(
@@ -85,7 +91,7 @@ describe("J. no page and no API address opens without the password", () => {
     "$url without a cookie is refused",
     ({ url, api }) => {
       for (const method of ["GET", "POST"]) {
-        if (url === WEBHOOK && method === "POST") continue;
+        if (OPEN.includes(`${method} ${url}`)) continue;
         const res = ask(url, { method });
         expect(passes(res)).toBe(false);
         if (api) expect(res.status).toBe(401);
@@ -94,13 +100,13 @@ describe("J. no page and no API address opens without the password", () => {
     },
   );
 
-  it("exactly one address is open without the password, and only for POST", () => {
+  it("exactly two addresses are open without the password: the webhook for POST, and the job runner's", () => {
     const open = all.flatMap((r) =>
       ["GET", "POST", "PUT", "DELETE"]
         .filter((method) => r.url !== "/login" && passes(ask(r.url, { method })))
         .map((method) => `${method} ${r.url}`),
     );
-    expect(open).toEqual([`POST ${WEBHOOK}`]);
+    expect(open.sort()).toEqual([...OPEN].sort());
   });
 
   it("with the password but without a name, only the page that asks for the name opens", () => {

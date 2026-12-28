@@ -1,3 +1,4 @@
+import { randomInt, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import { db, must } from "../db";
 import type { FetchLike } from "../extract/fetch-pages";
 import { pickGroup } from "../pick";
 import { testWorld } from "../pick/test-db";
+import { SCRIPT_V1 } from "../playbook";
 import { runChecks, runChecksWith } from "./index";
 import { findContactCode, findNames, readSourceFiles } from "./scan";
 import {
@@ -148,6 +150,7 @@ describe("runChecks against the database", () => {
       "no_double_contact",
       "simulated_call_label",
       "transcript_once",
+      "background_work_waiting",
     ]);
     for (const id of [
       "facts_have_sources",
@@ -397,26 +400,19 @@ describe("the two checks about calls, against the database", () => {
   let firmB = "";
   let callA = "";
   const eventId = `test-checks-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const start = async (firmId: string, simulated: boolean) => {
-    const script = must(
-      await db()
-        .from("script_version")
-        .select("version")
-        .order("version", { ascending: false })
-        .limit(1)
-        .single(),
-    ) as { version: number };
-    return must(
+  // A script line of its own, below zero: on the live line the sweeper would pick the transcript up.
+  const scriptVersion = -randomInt(1_000_000, 2_000_000_000);
+  const start = async (firmId: string, simulated: boolean) =>
+    must(
       await db().rpc("start_call", {
         p_firm_id: firmId,
         p_actor: "TEST Person A",
-        p_script_version: script.version,
+        p_script_version: scriptVersion,
         p_number_checked: true,
         p_recording: "not_asked",
         p_is_simulated: simulated,
       }),
     ) as string;
-  };
   const deliver = async () =>
     must(
       await db().rpc("receive_transcript", {
@@ -429,6 +425,13 @@ describe("the two checks about calls, against the database", () => {
     ) as { status: string };
 
   beforeAll(async () => {
+    ownerInsert("script_version", {
+      version: scriptVersion,
+      line: `test-${randomUUID().slice(0, 8)}`,
+      content: SCRIPT_V1,
+      change_summary: "TEST line",
+      approved_by: "TEST",
+    });
     firmA = await world.goodFirm({ size: "solo", estimate: 9 });
     firmB = await world.goodFirm({ size: "small_team", estimate: 5 });
     await pickGroup(world.cityKey, 1, "tester");

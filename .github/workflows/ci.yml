@@ -55,6 +55,8 @@ jobs:
           APP_PASSWORD: placeholder-not-a-password
           SESSION_SECRET: placeholder-session-secret-of-32-chars
           WEBHOOK_SECRET: placeholder-not-a-secret
+          INNGEST_EVENT_KEY: placeholder-not-a-key
+          INNGEST_SIGNING_KEY: placeholder-not-a-key
           NEXT_TELEMETRY_DISABLED: "1"
         run: yarn build
 

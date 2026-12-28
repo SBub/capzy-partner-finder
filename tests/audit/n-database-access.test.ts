@@ -46,7 +46,7 @@ describe.skipIf(!HAS_PSQL)("N. access to the database", () => {
       select 'RECORDS_ROLE ' || rolcanlogin || ' ' || rolsuper || ' ' || (select count(*) from pg_auth_members m where m.roleid = r.oid and (m.set_option or m.inherit_option)) from pg_roles r where rolname = 'capzy_records';
       select 'TRIGGER_RIGHT ' || c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where n.nspname = 'public' and c.relkind in ('r', 'p') and has_table_privilege('service_role', c.oid, 'TRIGGER');
-      select 'RECORD_WRITE ' || t || ' ' || p from unnest(array['sales_call','status_change','firm_status','firm_profile_snapshot','do_not_contact','script_version','call_transcript','call_doubt','transcript_event','group_member','firm_group','simulation_run']) t,
+      select 'RECORD_WRITE ' || t || ' ' || p from unnest(array['sales_call','status_change','firm_status','firm_profile_snapshot','do_not_contact','script_version','call_transcript','call_doubt','transcript_event','group_member','firm_group','simulation_run','suggestion_check']) t,
              unnest(array['INSERT','UPDATE','DELETE','TRUNCATE']) p where has_table_privilege('service_role', 'public.' || t, p);
       select 'DEFINER_ELSEWHERE ' || n.nspname || '.' || p.proname || ' ' || pg_get_userbyid(p.proowner) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where p.prosecdef and n.nspname not in ('pg_catalog', 'information_schema') and pg_get_userbyid(p.proowner) in ('postgres', 'capzy_simulation_reset');

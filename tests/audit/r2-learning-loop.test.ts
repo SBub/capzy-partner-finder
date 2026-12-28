@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, test } from "vitest";
 import { makeListIfLead } from "@/app/api/search/step/list-step";
 import { db, must } from "@/lib/db";
 import type { ModelClient } from "@/lib/extract/model";
-import { processPending, verifyAnalysis } from "@/lib/learning/analyse";
+import { verifyAnalysis } from "@/lib/learning/analyse";
 import { resetSimulation, simulateGroup } from "@/lib/learning/group";
 import type { LearningDeps } from "@/lib/learning/llm";
 import {
@@ -31,6 +31,7 @@ import { handleTranscriptWebhook, signWebhook } from "@/lib/learning/webhook";
 import { SCRIPT_V1 } from "@/lib/playbook";
 import { HAS_PSQL, inRolledBackSession, makeWorld, tagged, together, type World } from "./helpers";
 import { ownerInsert, ownerQuiet } from "../setup/owner";
+import { analyseNow, runDueWork, runNow } from "../setup/run-now";
 
 let world: World;
 const groupIds: string[] = [];
@@ -168,7 +169,7 @@ async function raise(line: Line, says: string): Promise<void> {
   const deps: LearningDeps = { line: line.name, models: { analyse: analyst(RULES) } };
   for (let i = 0; i < 3; i++) {
     const callId = await callWithTranscript(line, says);
-    expect((await processPending({ callId, limit: 1 }, deps)).analysed).toBe(1);
+    expect(await analyseNow(callId, deps)).toBe("analysed");
   }
 }
 
@@ -212,8 +213,8 @@ describe("(a) one transcript, one analysis", () => {
       const model = analyst(RULES);
       const deps: LearningDeps = { line: line.name, models: { analyse: model } };
       const callId = await callWithTranscript(line);
-      const results = await together(4, () => processPending({ callId, limit: 1 }, deps));
-      expect(results.reduce((sum, r) => sum + r.analysed, 0)).toBe(1);
+      const results = await together(4, () => analyseNow(callId, deps));
+      expect(results.filter((r) => r === "analysed")).toHaveLength(1);
       expect(model.asked).toBe(1);
       expect(await doubtsOf(callId)).toHaveLength(1);
     }
@@ -223,26 +224,17 @@ describe("(a) one transcript, one analysis", () => {
     const line = await makeLine();
     const callId = await callWithTranscript(line);
     const broken: ModelClient = async () => ({ ok: true, text: "this is not the agreed shape" });
-    const failed = await processPending(
-      { callId, limit: 1 },
-      { line: line.name, models: { analyse: broken } },
-    );
-    expect(failed.analysed).toBe(0);
+    const failed = await analyseNow(callId, { line: line.name, models: { analyse: broken } });
+    expect(failed).toBe("failed");
     expect((await transcript(callId))?.status).toBe("failed");
 
     const good = analyst(RULES);
-    const again = await processPending(
-      { callId, limit: 1 },
-      { line: line.name, models: { analyse: good } },
-    );
-    expect(again.analysed).toBe(1);
+    const again = await analyseNow(callId, { line: line.name, models: { analyse: good } });
+    expect(again).toBe("analysed");
     expect((await transcript(callId))?.status).toBe("analysed");
 
-    const third = await processPending(
-      { callId, limit: 1 },
-      { line: line.name, models: { analyse: good } },
-    );
-    expect(third.analysed).toBe(0);
+    const third = await analyseNow(callId, { line: line.name, models: { analyse: good } });
+    expect(third).toBe("not_claimed");
     expect(good.asked).toBe(1);
     const direct = await db().rpc("save_analysis", {
       p_call_id: callId,
@@ -263,23 +255,29 @@ describe("(a) one transcript, one analysis", () => {
     expect((await doubtsOf(callId)).map((d) => d.doubt_type)).toEqual(["commission_allowed"]);
   });
 
-  // Asked for by name (the retry on the call page), a transcript is tried again even after three failures.
+  // After three failures it waits for a person: the Retry on the call page, which is request_analysis.
   it("a transcript whose analysis failed three times can still be analysed later", async () => {
     const line = await makeLine();
     const callId = await callWithTranscript(line);
     const down: ModelClient = async () => ({ ok: false, reason: "made-up outage" });
     for (let i = 0; i < 3; i++)
-      await processPending({ callId, limit: 1 }, { line: line.name, models: { analyse: down } });
-    const later = await processPending(
-      { callId, limit: 1 },
-      { line: line.name, models: { analyse: analyst(RULES) } },
-    );
-    expect(later.analysed).toBe(1);
+      expect(await analyseNow(callId, { line: line.name, models: { analyse: down } })).toBe(
+        "failed",
+      );
+    const good = analyst(RULES);
+    const deps: LearningDeps = { line: line.name, models: { analyse: good } };
+    // An event that is sent again changes nothing.
+    expect(await analyseNow(callId, deps)).toBe("not_claimed");
+    expect(good.asked).toBe(0);
+
+    expect(must(await db().rpc("request_analysis", { p_call_id: callId }))).toBe(true);
+    expect(await analyseNow(callId, deps)).toBe("analysed");
+    expect(good.asked).toBe(1);
   });
 });
 
 describe("(b) a webhook delivery is accepted once", () => {
-  it("the same delivery six times at once: stored once; six different deliveries for one call at once: one stored, five refused", async () => {
+  it("the same delivery six times at once: stored once; six different deliveries for one call at once: one stored, five refused, or five duplicates when the words are the same", async () => {
     const line = await makeLine();
     const first = await startCall((await world.firm()).id, line.base);
     const same = body(first, COMMISSION);
@@ -294,7 +292,9 @@ describe("(b) a webhook delivery is accepted once", () => {
     ]);
 
     const second = await startCall((await world.firm()).id, line.base);
-    const different = await together(6, () => deliverSigned(body(second, COMMISSION)));
+    const different = await together(6, (i) =>
+      deliverSigned(body(second, `${COMMISSION} Made-up ending ${i}.`)),
+    );
     expect(different.filter((r) => r.body.status === "stored")).toHaveLength(1);
     expect(different.filter((r) => r.body.reason === "call_already_has_transcript")).toHaveLength(
       5,
@@ -303,6 +303,14 @@ describe("(b) a webhook delivery is accepted once", () => {
       await db().from("call_transcript").select("call_id").in("call_id", [first, second]),
     ) as unknown[];
     expect(rows).toHaveLength(2);
+
+    // The same words under six event ids are one recording: stored once, the others are duplicates.
+    const third = await startCall((await world.firm()).id, line.base);
+    const sameWords = await together(6, () => deliverSigned(body(third, COMMISSION)));
+    expect(sameWords.filter((r) => r.body.status === "stored")).toHaveLength(1);
+    expect(
+      sameWords.filter((r) => r.body.status === "duplicate" && r.body.reason === "same_content"),
+    ).toHaveLength(5);
   });
 
   it("a replay later, an old timestamp, a wrong signature, a body changed after signing, a timestamp changed after signing: all refused, nothing stored", async () => {
@@ -366,8 +374,8 @@ describe("(c) one open suggestion per script version and doubt", () => {
     const deps: LearningDeps = { line: line.name, models: { analyse: analyst(RULES) } };
     const calls: string[] = [];
     for (let i = 0; i < 6; i++) calls.push(await callWithTranscript(line));
-    await together(6, (i) => processPending({ callId: calls[i], limit: 1 }, deps));
-    await together(4, () => refreshProposals(deps));
+    await together(6, (i) => analyseNow(calls[i], deps));
+    await together(4, () => refreshProposals(line.base, runNow, deps));
     const all = await proposalsOf(line);
     expect(all.map((p) => `${p.doubt_type}:${p.status}`)).toEqual(["commission_allowed:open"]);
   }, 60_000);
@@ -588,10 +596,7 @@ describe("(f) a call keeps the script version it was started with", () => {
 
     expect((await deliverSigned(body(callId, BROKER))).body.status).toBe("stored");
     expect((await world.saveResult(callId, SALESPERSON.name, "no_answer")).error).toBeNull();
-    await processPending(
-      { callId, limit: 1 },
-      { line: line.name, models: { analyse: analyst(RULES) } },
-    );
+    await analyseNow(callId, { line: line.name, models: { analyse: analyst(RULES) } });
     const call = must(
       await db().from("sales_call").select("script_version").eq("id", callId).single(),
     ) as { script_version: number };
@@ -694,6 +699,15 @@ describe("(g) the list simulation", () => {
     expect(
       calls.every((c) => c.is_simulated && c.auto_run && c.result !== null && c.ended_at !== null),
     ).toBe(true);
+    // The outage touched only the analyses: the worker tries them again until every call is analysed.
+    await runDueWork({ line: line.name }, deps);
+    const analysed = must(
+      await db()
+        .from("call_transcript")
+        .select("status, sales_call!inner(firm_id)")
+        .in("sales_call.firm_id", firms),
+    ) as { status: string }[];
+    expect(analysed.map((t) => t.status)).toEqual(Array(10).fill("analysed"));
   }, 180_000);
 
   /**
@@ -908,7 +922,7 @@ describe("(j) the model's answer is never trusted", () => {
         ],
       }),
     });
-    await processPending({ callId, limit: 1 }, { line: line.name, models: { analyse: obedient } });
+    await analyseNow(callId, { line: line.name, models: { analyse: obedient } });
     const kept = await doubtsOf(callId);
     expect(kept.every((d) => d.doubt_type === "commission_allowed" && says.includes(d.quote))).toBe(
       true,

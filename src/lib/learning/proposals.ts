@@ -18,6 +18,7 @@ import {
   type LearningDeps,
 } from "./llm";
 import { LEARNING_SETTINGS, undecidedText } from "./settings";
+import type { Steps } from "./steps";
 
 export type LearningActor = { name: string; role: Role | null };
 
@@ -286,25 +287,8 @@ async function wording(
 
 type ExistingRow = Pick<ProposalRow, "id" | "doubt_type" | "status" | "raised_in_version">;
 
-export type RefreshResult = {
-  scriptVersion: number;
-  callsAnalysed: number;
-  created: string[];
-  updated: string[];
-};
-
-/**
- * Looks across the analysed calls of the newest script version and writes ONE suggestion per doubt
- * that was raised, and not answered, in at least N calls (LEARNING_SETTINGS.proposalMinCalls).
- * Safe to run any number of times: the database allows one suggestion per version and doubt, so a
- * second run only brings the counts and supporting calls of an open suggestion up to date.
- * A suggestion carried over from an older version (by a script change in the code, never by a promotion)
- * keeps the counts of the version it was raised on.
- * No doubt, no suggestion. Nothing here changes the script.
- */
-export async function refreshProposals(deps: LearningDeps = {}): Promise<RefreshResult> {
-  const minCalls = deps.minCalls ?? LEARNING_SETTINGS.proposalMinCalls;
-  const version = await latestScriptVersion(deps.line);
+/** What the analysed calls of one version say now: one piece of evidence per call and doubt. */
+async function readEvidence(version: number) {
   const analysed = await allRows<{ call_id: string; is_simulated: boolean }>((from, to) =>
     db()
       .from("call_transcript")
@@ -330,87 +314,189 @@ export async function refreshProposals(deps: LearningDeps = {}): Promise<Refresh
       .select("id, doubt_type, status, raised_in_version")
       .eq("script_version", version),
   ) as ExistingRow[];
+  const byType = new Map<DoubtType, DoubtRow[]>();
+  for (const d of doubts) {
+    if (!isDoubtType(d.doubt_type)) continue;
+    const rows = byType.get(d.doubt_type) ?? [];
+    // One piece of evidence per call, however often the doubt came up in it.
+    const at = rows.findIndex((r) => r.call_id === d.call_id);
+    byType.set(d.doubt_type, at < 0 ? [...rows, d] : rows.with(at, d));
+  }
+  const counts = (perCall: DoubtRow[]) => ({
+    calls_raised: perCall.length,
+    calls_analysed: analysed.length,
+    simulated_calls_raised: perCall.filter((r) => r.is_simulated).length,
+    simulated_calls_analysed: analysed.filter((a) => a.is_simulated).length,
+  });
+  return { analysed, existing, byType, counts };
+}
 
-  const byType = new Map<string, DoubtRow[]>();
-  for (const d of doubts) byType.set(d.doubt_type, [...(byType.get(d.doubt_type) ?? []), d]);
+/** Is this the version new calls use on its line? A version that is gone is not. */
+async function isNewest(version: number): Promise<boolean> {
+  const row = must(
+    await db().from("script_version").select("line").eq("version", version).maybeSingle(),
+  ) as { line: string } | null;
+  return row !== null && (await latestScriptVersion(row.line)) === version;
+}
+
+export type RefreshResult = {
+  scriptVersion: number;
+  callsAnalysed: number;
+  created: string[];
+  updated: string[];
+};
+
+/**
+ * Looks across the analysed calls of one script version and writes ONE suggestion per doubt that was
+ * raised, and not answered, in at least N calls (LEARNING_SETTINGS.proposalMinCalls). Only for the newest
+ * version of its line: for an older one there is nothing to suggest any more.
+ * Safe to run any number of times: the database allows one suggestion per version and doubt, so a
+ * second run only brings the counts and supporting calls of an open suggestion up to date.
+ * A suggestion carried over from an older version (by a script change in the code, never by a promotion)
+ * keeps the counts of the version it was raised on.
+ * No doubt, no suggestion. Nothing here changes the script.
+ */
+export async function refreshProposals(
+  version: number,
+  steps: Steps,
+  deps: LearningDeps = {},
+): Promise<RefreshResult> {
+  const minCalls = deps.minCalls ?? LEARNING_SETTINGS.proposalMinCalls;
   const result: RefreshResult = {
     scriptVersion: version,
-    callsAnalysed: analysed.length,
+    callsAnalysed: 0,
     created: [],
     updated: [],
   };
-  let script: ScriptContent | null = null;
-
-  for (const [type, rows] of byType) {
-    if (!isDoubtType(type)) continue;
-    // One piece of evidence per call, however often the doubt came up in it.
-    const perCall = [...new Map(rows.map((r) => [r.call_id, r])).values()];
-    const counts = {
-      calls_raised: perCall.length,
-      calls_analysed: analysed.length,
-      simulated_calls_raised: perCall.filter((r) => r.is_simulated).length,
-      simulated_calls_analysed: analysed.filter((a) => a.is_simulated).length,
+  const read = await steps.run("read", async () => {
+    if (!(await isNewest(version))) return null;
+    const { analysed, existing, byType } = await readEvidence(version);
+    const missing = [...byType].filter(
+      ([type, perCall]) =>
+        perCall.length >= minCalls && !existing.some((p) => p.doubt_type === type),
+    );
+    if (missing.length === 0) return { analysed: analysed.length, missing: [] };
+    const script = await scriptContent(version);
+    return {
+      analysed: analysed.length,
+      missing: missing.map(([type, perCall]) => ({ type, ...chooseStep(script, type, perCall) })),
     };
-    let proposal = existing.find((p) => p.doubt_type === type);
-    if (!proposal) {
-      if (perCall.length < minCalls) continue;
-      script ??= await scriptContent(version);
-      const where = chooseStep(script, type, perCall);
-      const text = await wording(script, type, where.stepId, deps);
-      const written = await db()
+  });
+  if (!read) return result;
+  result.callsAnalysed = read.analysed;
+
+  for (const { type, stepId, action } of read.missing) {
+    const text = await steps.run(`word-${type}`, async () =>
+      wording(await scriptContent(version), type, stepId, deps),
+    );
+    const written = await steps.run(`write-${type}`, async () => {
+      // Read again: calls may have been analysed, or taken away by a reset, while the model was asked.
+      const { byType, counts } = await readEvidence(version);
+      const perCall = byType.get(type) ?? [];
+      if (perCall.length < minCalls) return { created: null, scriptChanged: false };
+      const now = counts(perCall);
+      const script = await scriptContent(version);
+      const saved = await db()
         .from("script_proposal")
         .upsert(
           {
             script_version: version,
             doubt_type: type,
-            step_id: where.stepId,
-            action: where.action,
+            step_id: stepId,
+            action,
             ...text,
-            ...counts,
+            ...now,
             threshold: minCalls,
-            reason: `Accountants raised "${doubtLabel(type, script)}" in ${perCall.length} of ${analysed.length} analysed calls, and script version ${version} did not answer it.`,
+            reason: `Accountants raised "${doubtLabel(type, script)}" in ${now.calls_raised} of ${now.calls_analysed} analysed calls, and script version ${version} did not answer it.`,
           },
           { onConflict: "script_version,doubt_type", ignoreDuplicates: true },
         )
-        .select("id, doubt_type, status, raised_in_version");
-      // A new script version started between reading "the newest version" and this write: the
-      // database refuses a suggestion for the old one. Nothing to suggest there any more; the next
-      // refresh counts the doubt under the new version.
-      if (written.error?.message.includes("script_changed")) return result;
-      const inserted = must(written) as ExistingRow[];
+        .select("id");
+      // A new script version started since "read": the database refuses a suggestion for the old one.
+      // Nothing to suggest there any more; the doubt is counted again under the new version.
+      if (saved.error?.message.includes("script_changed"))
+        return { created: null, scriptChanged: true };
       // Empty when another run wrote the same suggestion a moment earlier: that one stands.
-      proposal =
-        inserted[0] ??
-        (must(
-          await db()
-            .from("script_proposal")
-            .select("id, doubt_type, status, raised_in_version")
-            .eq("script_version", version)
-            .eq("doubt_type", type)
-            .single(),
-        ) as (typeof inserted)[number]);
-      if (inserted[0]) result.created.push(proposal.id);
-    }
-    if (proposal.status !== "open") continue; // decided: the record of what the sales lead saw stays as it was
-    if ((proposal.raised_in_version ?? null) !== null) continue; // carried: its counts and quotes are of an older version
-    must(
-      await db()
-        .from("script_proposal")
-        .update({ ...counts, updated_at: new Date().toISOString() })
-        .eq("id", proposal.id)
-        .eq("status", "open"),
-    );
-    must(
-      await db()
-        .from("script_proposal_call")
-        .upsert(
-          perCall.map((r) => ({ proposal_id: proposal.id, doubt_id: r.id, call_id: r.call_id })),
-          { onConflict: "proposal_id,doubt_id", ignoreDuplicates: true },
-        ),
-    );
-    if (!result.created.includes(proposal.id)) result.updated.push(proposal.id);
+      return { created: (must(saved) as { id: string }[])[0]?.id ?? null, scriptChanged: false };
+    });
+    if (written.scriptChanged) return result;
+    if (written.created) result.created.push(written.created);
   }
+
+  const counted = await steps.run("counts", async () => {
+    const { existing, byType, counts } = await readEvidence(version);
+    const done: string[] = [];
+    for (const [type, perCall] of byType) {
+      const proposal = existing.find((p) => p.doubt_type === type);
+      if (proposal?.status !== "open") continue; // none, or decided: the record of what the sales lead saw stays as it was
+      if ((proposal.raised_in_version ?? null) !== null) continue; // carried: its counts and quotes are of an older version
+      must(
+        await db()
+          .from("script_proposal")
+          .update({ ...counts(perCall), updated_at: new Date().toISOString() })
+          .eq("id", proposal.id)
+          .eq("status", "open"),
+      );
+      must(
+        await db()
+          .from("script_proposal_call")
+          .upsert(
+            perCall.map((r) => ({ proposal_id: proposal.id, doubt_id: r.id, call_id: r.call_id })),
+            { onConflict: "proposal_id,doubt_id", ignoreDuplicates: true },
+          ),
+      );
+      done.push(proposal.id);
+    }
+    return done;
+  });
+  result.updated = counted.filter((id) => !result.created.includes(id));
   return result;
+}
+
+/**
+ * done: closed. open: asked for again while it ran, so it has to run once more. failed: let go, the
+ * sweeper sends it again. not_claimed: closed already, gone, or another run has it.
+ */
+export type SuggestionCheckOutcome = "done" | "open" | "failed" | "not_claimed";
+
+/** The check for new suggestions that an analysis asked for (table suggestion_check). Runs in the background worker. */
+export async function runSuggestionCheck(
+  checkId: string,
+  steps: Steps,
+  deps: LearningDeps = {},
+): Promise<SuggestionCheckOutcome> {
+  const claimed = await steps.run("claim", async () => {
+    const [row] = must(
+      await db().rpc("claim_suggestion_check", {
+        p_id: checkId,
+        p_lease_seconds: LEARNING_SETTINGS.claimSeconds,
+      }),
+    ) as { script_version: number; requests: number }[];
+    return row ? { version: row.script_version, requests: row.requests } : null;
+  });
+  if (!claimed) return "not_claimed";
+  try {
+    await refreshProposals(claimed.version, steps, deps);
+    // Closes only what this run saw at its claim: an analysis saved since then asked again.
+    const closed = await steps.run(
+      "finish",
+      async () =>
+        must(
+          await db().rpc("finish_suggestion_check", {
+            p_id: checkId,
+            p_requests: claimed.requests,
+          }),
+        ) as boolean,
+    );
+    return closed ? "done" : "open";
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "unknown error";
+    await steps.run("release", async () => {
+      must(await db().rpc("release_suggestion_check", { p_id: checkId, p_error: reason }));
+      return null;
+    });
+    return "failed";
+  }
 }
 
 // ---- reading suggestions ---------------------------------------------------------------------------
