@@ -27,26 +27,31 @@ export function CopyScriptButton({
   text,
   firmId,
   scriptVersion,
+  label = "Copy script",
+  small = false,
 }: {
   text: string;
   firmId: string;
   scriptVersion: number;
+  /** Other words on the button when it copies a part of the script, e.g. the opening line. Counted as the same event. */
+  label?: string;
+  small?: boolean;
 }) {
   const { setState, message } = useCopied();
   return (
     <span className="inline-flex items-center gap-2">
       <button
         type="button"
-        className={btn}
+        className={small ? `${btn} px-2.5 py-0.5 text-xs` : btn}
         onClick={async () => {
           const ok = await copy(text);
           setState(ok ? "copied" : "failed");
           if (ok) track("script_copied", { firm_id: firmId, script_version: scriptVersion });
         }}
       >
-        Copy script
+        {label}
       </button>
-      <span role="status" className="text-sm text-stone-700">
+      <span role="status" className={`${small ? "text-xs" : "text-sm"} text-stone-700`}>
         {message}
       </span>
     </span>

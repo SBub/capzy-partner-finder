@@ -34,6 +34,7 @@ const FACT_LABEL: Record<FactKey, string> = {
   [FACT.webCompanyNameMatch]: "Company name on its website",
   [FACT.webPostcodeMatch]: "Registered postcode on its website",
   [FACT.webLenderOrBroker]: "Is itself a lender or finance broker",
+  [FACT.webOpeningLine]: "Opening line for the call",
   [FACT.webUnreadSite]: "Likely website (not read)",
   [FACT.callable]: "Phone number found",
   [FACT.sizeBasis]: "How we judged its size",
@@ -202,6 +203,7 @@ const GROUPS: { title: string; keys: FactKey[] }[] = [
       FACT.webCompanyNumber,
       FACT.webCompanyNameMatch,
       FACT.webPostcodeMatch,
+      FACT.webOpeningLine,
     ],
   },
 ];

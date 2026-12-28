@@ -4,7 +4,9 @@ import { DEFAULT_OPENROUTER_MODEL, EXTRACT_SETTINGS } from "./settings";
 
 /** The only thing the rest of the code knows about the model: text in, text out. Tests inject a fake one. */
 export type ModelClient = (input: { system: string; user: string }) => Promise<ModelReply>;
-export type ModelReply = { ok: true; text: string } | { ok: false; reason: string };
+export type ModelReply =
+  /** `costUsd` is what the service says the call cost, when it says so. */
+  { ok: true; text: string; costUsd?: number } | { ok: false; reason: string };
 
 const evidence = {
   quote: {
@@ -161,6 +163,7 @@ const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 type ChatResponse = {
   error?: { message?: string; code?: number | string };
   choices?: { finish_reason?: string | null; message?: { content?: unknown } }[];
+  usage?: { cost?: number };
 };
 
 export type OpenRouterOptions = {
@@ -194,6 +197,7 @@ export function openRouterModelClient(options: OpenRouterOptions): ModelClient {
       ],
       max_tokens: options.maxOutputTokens ?? EXTRACT_SETTINGS.maxOutputTokens,
       reasoning: { effort: options.effort ?? EXTRACT_SETTINGS.modelEffort },
+      usage: { include: true },
       response_format: {
         type: "json_schema",
         json_schema: {
@@ -262,7 +266,10 @@ export function openRouterModelClient(options: OpenRouterOptions): ModelClient {
         return { ok: false, reason: `the model stopped without a usable answer (${finish})` };
       const text = typeof choice?.message?.content === "string" ? choice.message.content : "";
       if (!text.trim()) return { ok: false, reason: "the model returned an empty answer" };
-      return { ok: true, text };
+      const cost = Number(data.usage?.cost);
+      return Number.isFinite(cost) && cost > 0
+        ? { ok: true, text, costUsd: cost }
+        : { ok: true, text };
     }
     return { ok: false, reason: `${lastProblem} (after ${EXTRACT_SETTINGS.modelRetries} retries)` };
   };

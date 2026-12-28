@@ -428,6 +428,17 @@ export function assembleScript(
   return { version: input.version ?? null, steps };
 }
 
+/**
+ * The opening line saved for the firm, with the quote it was written from. Null unless the saved
+ * fact is complete: a line with no quote or no page to open is never shown.
+ */
+export function openingLine(facts: Map<string, FactRow>): CallSheet["openingLine"] {
+  const f = facts.get(FACT.webOpeningLine);
+  if (!f || f.status !== "found" || f.removed_at) return null;
+  if (typeof f.value !== "string" || !f.value.trim() || !f.quote || !f.source_url) return null;
+  return { line: f.value, quote: f.quote, sourceUrl: f.source_url };
+}
+
 /** The whole call sheet from saved rows. Pure: same rows give the same sheet. */
 export function buildCallSheet(
   firm: SheetFirm,
@@ -444,6 +455,7 @@ export function buildCallSheet(
     firmId: firm.id,
     ...who,
     openingReason: openingReason(sectors, leading, finance),
+    openingLine: openingLine(facts),
     goodQuestion: goodQuestion(script),
     professionalBody: professionalBody(facts),
     sectorsOnWebsite: sectors,

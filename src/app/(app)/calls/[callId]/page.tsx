@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CallScreen } from "@/components/CallScreen";
 import { RecordingAnswer } from "@/components/RecordingAnswer";
-import { ScriptPanel, type CommissionRule } from "@/components/Script";
+import { ScriptPanel, type CommissionRule, type OpeningLineView } from "@/components/Script";
 import { CallSkeleton } from "@/components/Skeleton";
 import { errorBox, h1, link, muted, okBox } from "@/components/ui";
 import { requireActor } from "@/lib/auth/server";
@@ -44,8 +44,11 @@ async function Call({ params }: Props) {
         .steps
     : [];
   let commission: CommissionRule | null = null;
+  let opening: OpeningLineView | null = null;
   try {
     const sheet = await callSheet(call.firmId);
+    if (sheet.openingLine)
+      opening = { ...sheet.openingLine, firmId: call.firmId, scriptVersion: call.scriptVersion };
     fill.theirName = sheet.askFor[0] ? firstNameOf(sheet.askFor[0].name) : null;
     fill.reason = sheet.openingReason;
     commission = {
@@ -111,6 +114,7 @@ async function Call({ params }: Props) {
               version={call.scriptVersion}
               fill={fill}
               commission={commission}
+              opening={opening}
               under={{ recording: <RecordingAnswer /> }}
             />
           ) : (

@@ -24,6 +24,7 @@ export const FACT = {
   webCompanyNumber: "web.company_number", // string, with quote: the company number printed on the firm's own website
   webCompanyNameMatch: "web.company_name_match", // string, with quote: the Companies House name as printed on the firm's own website
   webPostcodeMatch: "web.postcode_match", // string, with quote: the registered postcode as printed on the firm's own website
+  webOpeningLine: "web.opening_line", // string, with quote: one sentence to open the call with, written from the quote and from nothing else
   webUnreadSite: "web.unread_site", // string (address), source = the address itself: a site found by web search that looks like the firm's but refuses automated readers, so nothing on it was read or proven
   sizeBasis: "derived.size_basis", // { basis: "website" | "companies_house_directors", count: number }
   callable: "derived.callable", // { via: "map_listing" | "none" }: our own decision at pick time whether a phone number exists; the number itself is never stored
