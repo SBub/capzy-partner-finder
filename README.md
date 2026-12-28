@@ -53,8 +53,9 @@ The brief left these open, so I assumed them. The rest of the system follows fro
 7. **Learns from calls.** A transcript arrives on a signed webhook. An AI model lists the
    doubts the accountant raised, each with an exact quote that code verifies. When the same
    doubt repeats and the script does not answer it, one suggestion goes to the sales lead, who
-   approves or rejects it. Approving changes nothing in use. Promoting puts all approved
-   suggestions into one new script version; undecided ones stay open.
+   approves or rejects it. Approving changes nothing in use, and can be withdrawn until it is
+   promoted. Promoting puts all approved suggestions into one new script version; undecided ones
+   stay open, except those the new version already answers, which are closed.
 
 ### What is real and what is simulated
 
