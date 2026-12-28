@@ -29,6 +29,19 @@ export const EXTRACT_SETTINGS = {
   minQuoteChars: 5,
   maxQuoteChars: 600,
 
+  /** The opening line of a call, written from one quote of the firm's own website (src/lib/opening-line). */
+  openingLine: {
+    minQuoteChars: 12,
+    maxQuoteChars: 300,
+    minLineChars: 60,
+    maxLineChars: 240,
+    maxOutputTokens: 4000,
+    /** "low" mixed up who "you" is on some real sites; "medium" costs a fraction of a cent more per firm. */
+    modelEffort: "medium",
+    /** One more try after an answer the checks refused, then the firm gets no opening line. */
+    retries: 1,
+  },
+
   /** A website showing 2 to this many accountants is a "small team". Above it the firm is labelled "larger firm": still in the list, with a different person to ask for. */
   smallTeamMax: 15,
 } as const;
