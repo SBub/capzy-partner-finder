@@ -5,8 +5,11 @@ import type { ModelClient } from "../extract/model";
 import { SCRIPT_V1 } from "../playbook/script-v1";
 import { answeredByScript } from "./doubts";
 import {
+  allProposals,
   applyChange,
+  applyChanges,
   approveProposal,
+  approvedProposals,
   chooseStep,
   countsText,
   draftProblem,
@@ -14,9 +17,11 @@ import {
   getProposal,
   openProposals,
   openProposalsCount,
+  promoteApproved,
   refreshProposals,
   rejectProposal,
   spokenLinesOf,
+  withdrawApproval,
 } from "./proposals";
 import { LEARNING_SETTINGS } from "./settings";
 
@@ -237,6 +242,74 @@ describe("the script with the new words", () => {
   });
 });
 
+describe("the script with several changes", () => {
+  const line = (doubtType: string, stepId: string, text = `TEST ${doubtType}.`) => ({
+    doubtType,
+    action: "add_line" as const,
+    stepId,
+    lines: [text],
+  });
+  const step = (doubtType: string, stepId: string) => ({
+    ...line(doubtType, stepId),
+    action: "add_step" as const,
+  });
+
+  it("applies them in the order the script is read, whatever order they come in", () => {
+    const { content, applied } = applyChanges(SCRIPT_V1, [
+      line("earnings", "made_up_step"),
+      step("fca", "trust"),
+      line("cost", "offer"),
+      line("client_trust", "trust"),
+    ]);
+    const ids = stepIds(SCRIPT_V1);
+    const expected = ["trust", "offer"].sort((a, b) => ids.indexOf(a) - ids.indexOf(b));
+    expect(applied.map((a) => a.change.stepId).filter((id) => id !== "made_up_step")).toEqual(
+      expected.flatMap((id) => (id === "trust" ? ["trust", "trust"] : ["offer"])),
+    );
+    expect(applied.map((a) => a.change.doubtType).at(-1)).toBe("earnings");
+    // At one step the added line comes before the new step.
+    const atTrust = applied.filter((a) => a.change.stepId === "trust");
+    expect(atTrust.map((a) => a.change.doubtType)).toEqual(["client_trust", "fca"]);
+    expect(stepOf(content, "offer").say!.at(-1)).toBe("TEST cost.");
+    expect([...answeredByScript(content).keys()].sort()).toEqual([
+      "client_trust",
+      "cost",
+      "earnings",
+      "fca",
+    ]);
+  });
+
+  it("puts two changes into one step in the order given, the second on top of the first", () => {
+    const { content, applied } = applyChanges(SCRIPT_V1, [
+      line("earnings", "offer"),
+      line("cost", "offer"),
+    ]);
+    const before = SCRIPT_V1.steps.find((s) => s.id === "offer")!.say;
+    expect(stepOf(content, "offer").say).toEqual([...before, "TEST earnings.", "TEST cost."]);
+    expect(applied[1].before).toEqual(applied[0].after);
+  });
+
+  it("keeps the order of two new steps after the same step", () => {
+    const { content, applied } = applyChanges(SCRIPT_V1, [
+      step("earnings", "trust"),
+      step("cost", "trust"),
+    ]);
+    const ids = stepIds(content);
+    expect(ids.slice(ids.indexOf("trust"), ids.indexOf("trust") + 3)).toEqual([
+      "trust",
+      "answer_earnings",
+      "answer_cost",
+    ]);
+    expect(applied.map((a) => a.stepId)).toEqual(["answer_earnings", "answer_cost"]);
+  });
+
+  it("never touches the script it started from", () => {
+    const original = JSON.stringify(SCRIPT_V1);
+    applyChanges(SCRIPT_V1, [line("cost", "offer"), step("fca", "offer")]);
+    expect(JSON.stringify(SCRIPT_V1)).toBe(original);
+  });
+});
+
 describe("the sales lead's own wording", () => {
   it("is one spoken line per line of text, without quotes, doubled spaces or empty lines", () => {
     expect(editedLines(' "TEST first   line." \r\n\n  TEST second line.  ')).toEqual([
@@ -408,6 +481,26 @@ describe("when a doubt becomes a suggestion", () => {
     expect(database.tables.script_proposal_call).toHaveLength(3);
   });
 
+  it("leaves the counts and calls of a suggestion carried from an older version as they were, and writes no second one", async () => {
+    database = seed(4, 12);
+    database.tables.script_proposal.push({
+      id: "carried",
+      script_version: VERSION,
+      raised_in_version: VERSION - 1,
+      doubt_type: "cost",
+      status: "open",
+      calls_raised: 3,
+      calls_analysed: 10,
+    });
+    expect(await refreshProposals(noModel)).toMatchObject({ created: [], updated: [] });
+    expect(database.tables.script_proposal).toHaveLength(1);
+    expect(database.tables.script_proposal[0]).toMatchObject({
+      calls_raised: 3,
+      calls_analysed: 10,
+    });
+    expect(database.tables.script_proposal_call).toEqual([]);
+  });
+
   it("suggests no wording for a doubt only the company can answer", async () => {
     database = seed(3, 10, { type: "fca" });
     await refreshProposals(noModel);
@@ -517,6 +610,8 @@ describe("what the review page reads", () => {
       result_version: VERSION + 1,
     });
     const view = (await getProposal(String(database.tables.script_proposal[0].id)))!;
+    expect(view.status).toBe("promoted");
+    expect(await approvedProposals()).toEqual([]);
     expect(view.addedLines).toEqual(["TEST final words."]);
     expect(view.step.proposedLines.at(-1)).toBe("TEST final words.");
     expect(view.decision).toEqual({
@@ -530,6 +625,40 @@ describe("what the review page reads", () => {
     expect(await openProposalsCount()).toBe(0);
     expect(await openProposals()).toEqual([]);
     expect(await getProposal("made-up-id")).toBeNull();
+  });
+
+  it("tells an approval that waits from a promoted one, and lists the waiting ones in script order", async () => {
+    const [first] = database.tables.script_proposal;
+    const waiting = (id: string, doubt_type: string, step_id: string, calls_raised: number) => ({
+      ...first,
+      id,
+      doubt_type,
+      step_id,
+      calls_raised,
+      status: "approved",
+      final_lines: [`TEST ${id}.`],
+      result_version: null,
+    });
+    const last = SCRIPT_V1.steps.at(-1)!.id;
+    database.tables.script_proposal.push(
+      waiting("late", "fca", last, 9),
+      waiting("early", "earnings", SCRIPT_V1.steps[0].id, 3),
+      { ...waiting("in-use", "client_trust", "offer", 5), result_version: VERSION + 1 },
+    );
+    expect((await approvedProposals()).map((p) => [p.id, p.status])).toEqual([
+      ["early", "approved"],
+      ["late", "approved"],
+    ]);
+    expect((await allProposals()).find((p) => p.id === "in-use")!.status).toBe("promoted");
+  });
+
+  it("says on which version a carried suggestion was raised", async () => {
+    expect((await openProposals())[0].raisedInVersion).toBe(VERSION);
+    database.tables.script_proposal[0].raised_in_version = VERSION - 2;
+    expect((await openProposals())[0]).toMatchObject({
+      scriptVersion: VERSION,
+      raisedInVersion: VERSION - 2,
+    });
   });
 
   it("shows nothing for a script line that has no version", async () => {
@@ -552,10 +681,11 @@ describe("the sales lead's decision", () => {
     database = fakeDb(
       database.tables,
       {
-        approve_proposal: (args) => (
+        approve_suggestion: (args) => (
           approvals.push(args),
-          { version: VERSION + 1, created: true, approved_by: args.p_actor }
+          { approved: true, approved_by: args.p_actor }
         ),
+        withdraw_approval: () => ({ withdrawn: true }),
         reject_proposal: (args) => (
           rejections.push(args),
           { rejected: true, rejected_by: args.p_actor }
@@ -574,35 +704,47 @@ describe("the sales lead's decision", () => {
       ok: false,
       error: "sales_lead_only",
     });
+    expect(await withdrawApproval(proposalId, salesperson)).toMatchObject({
+      ok: false,
+      error: "sales_lead_only",
+    });
+    expect(
+      await promoteApproved(salesperson, {
+        baseVersion: VERSION,
+        suggestions: [{ id: proposalId, lines: ["TEST"] }],
+      }),
+    ).toMatchObject({ ok: false, error: "sales_lead_only" });
     expect(database.rpcCalls).toEqual([]);
   });
 
-  it("approves the proposed words as they are: the next version holds them in the one step", async () => {
+  it("approves the proposed words as they are, and sends no script text: nothing in use changes", async () => {
     expect(await approveProposal(proposalId, lead)).toEqual({
       ok: true,
-      version: VERSION + 1,
-      created: true,
+      approved: true,
       approvedBy: lead.name,
     });
-    const proposed = database.tables.script_proposal[0].proposed_lines as string[];
-    const sent = approvals[0] as { p_content: ScriptContent; p_change: Record<string, unknown> };
-    expect(approvals[0]).toMatchObject({
-      p_id: proposalId,
-      p_actor: lead.name,
-      p_role: "sales_lead",
-      p_final_lines: proposed,
-      p_edited: false,
-    });
-    expect(approvals[0].p_summary).toBe(
-      'Step "Offer": added an answer to the doubt "Does it cost anything?".',
-    );
-    expect(stepOf(sent.p_content, "offer").say!.at(-1)).toBe(proposed[0]);
-    expect(sent.p_change).toMatchObject({
-      doubt_type: "cost",
-      action: "add_line",
-      step_id: "offer",
-      added_lines: proposed,
-    });
+    expect(database.rpcCalls).toEqual([
+      {
+        name: "approve_suggestion",
+        args: {
+          p_id: proposalId,
+          p_actor: lead.name,
+          p_role: "sales_lead",
+          p_final_lines: database.tables.script_proposal[0].proposed_lines,
+          p_edited: false,
+        },
+      },
+    ]);
+  });
+
+  it("takes an approval back", async () => {
+    expect(await withdrawApproval(proposalId, lead)).toEqual({ ok: true, withdrawn: true });
+    expect(database.rpcCalls).toEqual([
+      {
+        name: "withdraw_approval",
+        args: { p_id: proposalId, p_actor: lead.name, p_role: "sales_lead" },
+      },
+    ]);
   });
 
   it("approves the lead's own wording instead, and records that it was changed", async () => {
@@ -635,12 +777,12 @@ describe("the sales lead's decision", () => {
 
   it("turns the database's refusal into the plain message for it, and an unknown failure into 'not saved'", async () => {
     database = fakeDb(database.tables, {
-      approve_proposal: () => ({ error: "P0001 script_changed" }),
+      approve_suggestion: () => ({ error: "P0001 proposal_closed" }),
       reject_proposal: () => ({ error: "TEST connection lost" }),
     });
     expect(await approveProposal(proposalId, lead)).toMatchObject({
       ok: false,
-      error: "script_changed",
+      error: "proposal_closed",
       message: expect.stringContaining("Nothing was changed"),
     });
     expect(await rejectProposal(proposalId, lead, "TEST reason")).toEqual({
@@ -662,5 +804,152 @@ describe("the sales lead's decision", () => {
       p_role: "sales_lead",
     });
     expect(String(rejections[0].p_reason)).toHaveLength(500);
+  });
+});
+
+describe("promoting the approved suggestions together", () => {
+  const suggestion = (id: string, doubt_type: string, step_id: string) => ({
+    id,
+    doubt_type,
+    step_id,
+    action: "add_line",
+    status: "approved",
+    script_version: VERSION,
+    result_version: null,
+  });
+  const early = SCRIPT_V1.steps[0];
+  const offer = SCRIPT_V1.steps.find((s) => s.id === "offer")!;
+  const shown = {
+    baseVersion: VERSION,
+    suggestions: [
+      { id: "p-offer", lines: ["TEST offer words."] },
+      { id: "p-early", lines: ["TEST early words."] },
+    ],
+  };
+  const tables = () => ({
+    script_version: [{ version: VERSION, line: "main", content: SCRIPT_V1 }] as Record<
+      string,
+      unknown
+    >[],
+    script_proposal: [
+      suggestion("p-offer", "cost", "offer"),
+      suggestion("p-early", "earnings", early.id),
+    ] as Record<string, unknown>[],
+  });
+
+  it("sends every suggestion in script order with the wording shown, and reports what was saved", async () => {
+    database = fakeDb(tables(), {
+      promote_approved: (args, saved) => {
+        saved.script_version.push({
+          version: VERSION + 1,
+          line: "main",
+          content: args.p_content,
+          change: { changes: args.p_changes },
+        });
+        return { version: VERSION + 1, created: true, promoted_by: args.p_actor };
+      },
+    });
+    expect(await promoteApproved(lead, shown)).toEqual({
+      ok: true,
+      version: VERSION + 1,
+      created: true,
+      promotedBy: lead.name,
+      added: [
+        { stepTitle: early.title, lines: ["TEST early words."] },
+        { stepTitle: offer.title, lines: ["TEST offer words."] },
+      ],
+    });
+    const { args } = database.rpcCalls[0] as unknown as {
+      args: { p_content: ScriptContent; p_changes: Record<string, unknown>[]; p_summary: string };
+    };
+    expect(args).toMatchObject({ p_base: VERSION, p_actor: lead.name, p_role: "sales_lead" });
+    expect(args.p_changes).toEqual([
+      {
+        proposal_id: "p-early",
+        doubt_type: "earnings",
+        action: "add_line",
+        step_id: early.id,
+        step_title: early.title,
+        added_lines: ["TEST early words."],
+        step_before: early.say,
+        step_after: [...early.say, "TEST early words."],
+      },
+      expect.objectContaining({ proposal_id: "p-offer", added_lines: ["TEST offer words."] }),
+    ]);
+    expect(stepOf(args.p_content, "offer").say!.at(-1)).toBe("TEST offer words.");
+    expect(stepOf(args.p_content, early.id).say!.at(-1)).toBe("TEST early words.");
+    expect(args.p_summary).toMatch(
+      /^Step ".+": added an answer .+\. Step "Offer": added an answer/,
+    );
+  });
+
+  it("a second press reaches the database although the suggestions are promoted, and returns the earlier version", async () => {
+    const before = tables();
+    for (const row of before.script_proposal) row.result_version = VERSION + 1;
+    // Saved by the one-step approval of before: one change, without the title of its step.
+    before.script_version.push({
+      version: VERSION + 1,
+      line: "main",
+      content: SCRIPT_V1,
+      change: {
+        doubt_type: "cost",
+        step_id: "offer",
+        added_lines: ["TEST saved words."],
+        step_before: [],
+        step_after: [],
+      },
+    });
+    database = fakeDb(before, {
+      promote_approved: () => ({
+        version: VERSION + 1,
+        created: false,
+        promoted_by: "TEST Other #d4e5f6",
+      }),
+    });
+    expect(await promoteApproved(lead, shown)).toEqual({
+      ok: true,
+      version: VERSION + 1,
+      created: false,
+      promotedBy: "TEST Other #d4e5f6",
+      added: [{ stepTitle: offer.title, lines: ["TEST saved words."] }],
+    });
+  });
+
+  it("is refused before the database is asked: an empty list, a suggestion or a version that does not exist", async () => {
+    database = fakeDb(tables());
+    expect(await promoteApproved(lead, { ...shown, suggestions: [] })).toMatchObject({
+      error: "nothing_approved",
+    });
+    expect(
+      await promoteApproved(lead, { ...shown, suggestions: [{ id: "made-up", lines: ["TEST"] }] }),
+    ).toMatchObject({ error: "approvals_changed" });
+    expect(await promoteApproved(lead, { ...shown, baseVersion: 99 })).toMatchObject({
+      error: "script_changed",
+    });
+    expect(database.rpcCalls).toEqual([]);
+  });
+
+  it.each([
+    ["nothing_approved", "No approved suggestion is waiting. Nothing was changed."],
+    [
+      "approvals_changed",
+      "The approved suggestions changed since you opened this page. Nothing was promoted. Look at the list again.",
+    ],
+    [
+      "script_changed",
+      "A newer script version was started in the meantime. Nothing was changed; look at the page again.",
+    ],
+  ])("the refusal %s has its own message", async (error, message) => {
+    database = fakeDb(tables(), { promote_approved: () => ({ error: `P0001 ${error}` }) });
+    expect(await promoteApproved(lead, shown)).toEqual({ ok: false, error, message });
+  });
+
+  it("withdrawing a promoted suggestion has its own message", async () => {
+    database = fakeDb(tables(), { withdraw_approval: () => ({ error: "P0001 already_promoted" }) });
+    expect(await withdrawApproval("p-offer", lead)).toEqual({
+      ok: false,
+      error: "already_promoted",
+      message: "This suggestion is already part of a script version and cannot be changed.",
+    });
   });
 });

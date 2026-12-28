@@ -185,6 +185,8 @@ type ProposalRow = {
   final_lines: string[] | null;
   edited: boolean | null;
   result_version: number | null;
+  /** The version whose calls raised it, once it was carried to a newer one. Null: its own script_version. */
+  raised_in_version: number | null;
 };
 
 export async function latestScriptVersion(line = "main"): Promise<number> {
@@ -279,6 +281,8 @@ async function wording(
   return { proposed_lines: lines, wording_source: "model", wording_note: null };
 }
 
+type ExistingRow = Pick<ProposalRow, "id" | "doubt_type" | "status" | "raised_in_version">;
+
 export type RefreshResult = {
   scriptVersion: number;
   callsAnalysed: number;
@@ -291,6 +295,7 @@ export type RefreshResult = {
  * that was raised, and not answered, in at least N calls (LEARNING_SETTINGS.proposalMinCalls).
  * Safe to run any number of times: the database allows one suggestion per version and doubt, so a
  * second run only brings the counts and supporting calls of an open suggestion up to date.
+ * A suggestion carried over from an older version keeps the counts of the version it was raised on.
  * No doubt, no suggestion. Nothing here changes the script.
  */
 export async function refreshProposals(deps: LearningDeps = {}): Promise<RefreshResult> {
@@ -318,9 +323,9 @@ export async function refreshProposals(deps: LearningDeps = {}): Promise<Refresh
   const existing = must(
     await db()
       .from("script_proposal")
-      .select("id, doubt_type, status")
+      .select("id, doubt_type, status, raised_in_version")
       .eq("script_version", version),
-  ) as Pick<ProposalRow, "id" | "doubt_type" | "status">[];
+  ) as ExistingRow[];
 
   const byType = new Map<string, DoubtRow[]>();
   for (const d of doubts) byType.set(d.doubt_type, [...(byType.get(d.doubt_type) ?? []), d]);
@@ -363,19 +368,19 @@ export async function refreshProposals(deps: LearningDeps = {}): Promise<Refresh
           },
           { onConflict: "script_version,doubt_type", ignoreDuplicates: true },
         )
-        .select("id, doubt_type, status");
+        .select("id, doubt_type, status, raised_in_version");
       // A new script version started between reading "the newest version" and this write: the
       // database refuses a suggestion for the old one. Nothing to suggest there any more; the next
       // refresh counts the doubt under the new version.
       if (written.error?.message.includes("script_changed")) return result;
-      const inserted = must(written) as Pick<ProposalRow, "id" | "doubt_type" | "status">[];
+      const inserted = must(written) as ExistingRow[];
       // Empty when another run wrote the same suggestion a moment earlier: that one stands.
       proposal =
         inserted[0] ??
         (must(
           await db()
             .from("script_proposal")
-            .select("id, doubt_type, status")
+            .select("id, doubt_type, status, raised_in_version")
             .eq("script_version", version)
             .eq("doubt_type", type)
             .single(),
@@ -383,6 +388,7 @@ export async function refreshProposals(deps: LearningDeps = {}): Promise<Refresh
       if (inserted[0]) result.created.push(proposal.id);
     }
     if (proposal.status !== "open") continue; // decided: the record of what the sales lead saw stays as it was
+    if ((proposal.raised_in_version ?? null) !== null) continue; // carried: its counts and quotes are of an older version
     must(
       await db()
         .from("script_proposal")
@@ -407,8 +413,11 @@ export async function refreshProposals(deps: LearningDeps = {}): Promise<Refresh
 
 export type ProposalView = {
   id: string;
-  status: "open" | "approved" | "rejected" | "superseded";
+  /** approved: decided, and waiting to be promoted. promoted: part of a script version (decision.resultVersion). */
+  status: "open" | "approved" | "promoted" | "rejected" | "superseded";
   scriptVersion: number;
+  /** The version whose calls raised it. Older than scriptVersion when it was carried to a newer version. */
+  raisedInVersion: number;
   doubtType: string;
   /** The doubt as the playbook words it. */
   doubt: string;
@@ -464,10 +473,17 @@ export function countsText(
   return `Raised in ${p.calls_raised} of ${p.calls_analysed} calls (${p.simulated_calls_raised} of the ${p.calls_raised} were simulated)`;
 }
 
+export type ScriptChange = {
+  doubtType: string;
+  action: "add_line" | "add_step";
+  stepId: string;
+  lines: string[];
+};
+
 /** The step as it would read with the new words. Pure. */
 export function applyChange(
   script: ScriptContent,
-  change: { doubtType: string; action: "add_line" | "add_step"; stepId: string; lines: string[] },
+  change: ScriptChange,
 ): { content: ScriptContent; stepId: string; title: string; before: string[]; after: string[] } {
   const steps = (script.steps as StoredStepLike[]).map((s) => ({ ...s }));
   const at = steps.findIndex((s) => s.id === change.stepId);
@@ -510,6 +526,69 @@ export function applyChange(
     before: [],
     after: change.lines,
   };
+}
+
+/**
+ * Changes in the order the script is read: by the step they name (a step that is gone comes last); at
+ * one step, added lines before new steps; otherwise the order given. Pure.
+ */
+function inScriptOrder<T>(
+  script: ScriptContent,
+  items: T[],
+  changeOf: (item: T) => Pick<ScriptChange, "action" | "stepId">,
+): T[] {
+  const place = (item: T) => {
+    const { action, stepId } = changeOf(item);
+    const at = script.steps.findIndex((s) => s.id === stepId);
+    return (at < 0 ? script.steps.length : at) * 2 + (action === "add_step" ? 1 : 0);
+  };
+  return [...items].sort((a, b) => place(a) - place(b));
+}
+
+/** The script with several changes in it, and what each one did, in script order. Pure. */
+export function applyChanges<T extends ScriptChange>(
+  script: ScriptContent,
+  changes: T[],
+): {
+  content: ScriptContent;
+  applied: { change: T; stepId: string; title: string; before: string[]; after: string[] }[];
+} {
+  let content = script;
+  // applyChange puts a new step directly after the named one. The second new step at the same place
+  // goes after the first, so the two keep their order.
+  const lastNewStep = new Map<string, string>();
+  const applied = inScriptOrder(script, changes, (change) => change).map((change) => {
+    const after = change.action === "add_step" ? lastNewStep.get(change.stepId) : undefined;
+    const result = applyChange(content, { ...change, stepId: after ?? change.stepId });
+    if (change.action === "add_step") lastNewStep.set(change.stepId, result.stepId);
+    content = result.content;
+    return {
+      change,
+      stepId: result.stepId,
+      title: result.title,
+      before: result.before,
+      after: result.after,
+    };
+  });
+  return { content, applied };
+}
+
+type StoredChange = {
+  doubt_type: string;
+  step_id: string;
+  /** Missing in versions made before several suggestions could be promoted together. */
+  step_title?: string;
+  added_lines: string[];
+  step_before: string[];
+  step_after: string[];
+};
+
+/** What a script version changed, from any shape it was saved in: nothing, one change, or a list of them. Pure. */
+export function storedChanges(
+  change: StoredChange | { changes: StoredChange[] } | null,
+): StoredChange[] {
+  if (!change) return [];
+  return "changes" in change ? change.changes : [change];
 }
 
 async function toViews(rows: ProposalRow[]): Promise<ProposalView[]> {
@@ -577,8 +656,9 @@ async function toViews(rows: ProposalRow[]): Promise<ProposalView[]> {
       });
     return {
       id: p.id,
-      status: p.status,
+      status: p.status === "approved" && p.result_version !== null ? "promoted" : p.status,
       scriptVersion: p.script_version,
+      raisedInVersion: p.raised_in_version ?? p.script_version,
       doubtType: p.doubt_type,
       doubt: doubtLabel(p.doubt_type, script),
       action: p.action,
@@ -664,6 +744,31 @@ export async function openProposals(
   return toViews(rows);
 }
 
+/** For the review page: the approved suggestions that wait to be promoted, in script order. */
+export async function approvedProposals(
+  deps: Pick<LearningDeps, "line"> = {},
+): Promise<ProposalView[]> {
+  const versions = await mainVersions(deps.line ?? "main");
+  if (versions.length === 0) return [];
+  const rows = must(
+    await db()
+      .from("script_proposal")
+      .select("*")
+      .eq("status", "approved")
+      .is("result_version", null)
+      .in("script_version", versions)
+      .order("calls_raised", { ascending: false })
+      .order("created_at")
+      .order("id"),
+  ) as ProposalRow[];
+  if (rows.length === 0) return [];
+  // The database keeps every waiting approval on the newest version, so they share one script.
+  const script = await scriptContent(rows[0].script_version);
+  return toViews(
+    inScriptOrder(script, rows, (row) => ({ action: row.action, stepId: row.step_id })),
+  );
+}
+
 /** Every suggestion with its decision, newest first: the record of what was suggested, approved, changed or rejected. */
 export async function allProposals(deps: Pick<LearningDeps, "line"> = {}): Promise<ProposalView[]> {
   const versions = await mainVersions(deps.line ?? "main");
@@ -693,15 +798,32 @@ export type DecisionError =
   | "proposal_not_found"
   | "proposal_closed"
   | "script_changed"
+  | "already_promoted"
+  | "nothing_approved"
+  | "approvals_changed"
   | "text_required"
   | "reason_required"
   | "failed";
 export type ApproveResult =
   | {
       ok: true;
-      version: number;
-      /** False when someone had approved it a moment earlier: this is their version. */ created: boolean;
+      /** False when someone had approved it a moment earlier: their wording stands. */
+      approved: boolean;
       approvedBy: string;
+    }
+  | { ok: false; error: DecisionError; message: string };
+export type WithdrawResult =
+  | { ok: true; /** False when it was open already. */ withdrawn: boolean }
+  | { ok: false; error: DecisionError; message: string };
+export type PromoteResult =
+  | {
+      ok: true;
+      version: number;
+      /** False when someone had promoted the same suggestions a moment earlier: this is their version. */
+      created: boolean;
+      promotedBy: string;
+      /** What the version added, as saved, in script order. */
+      added: { stepTitle: string; lines: string[] }[];
     }
   | { ok: false; error: DecisionError; message: string };
 export type RejectResult =
@@ -713,7 +835,11 @@ const MESSAGES: Record<DecisionError, string> = {
   proposal_not_found: "This suggestion was not found.",
   proposal_closed: "This suggestion was already decided. Nothing was changed.",
   script_changed:
-    "Another script version was approved after this suggestion was made. Nothing was changed; please look at the suggestions for the new version.",
+    "A newer script version was started in the meantime. Nothing was changed; look at the page again.",
+  already_promoted: "This suggestion is already part of a script version and cannot be changed.",
+  nothing_approved: "No approved suggestion is waiting. Nothing was changed.",
+  approvals_changed:
+    "The approved suggestions changed since you opened this page. Nothing was promoted. Look at the list again.",
   text_required: "Write the words the salesperson should say before approving.",
   reason_required: "Give a short reason for rejecting.",
   failed: "The decision was NOT saved.",
@@ -736,12 +862,10 @@ export function editedLines(editedText?: string | string[] | null): string[] {
 }
 
 /**
- * The sales lead approves: the next script version is saved as a NEW row, linked to the suggestion,
- * with who, when, what changed and why. The version before it is not touched. New calls use the newest
- * version; calls keep the version they started with.
+ * The sales lead approves one suggestion, with its final wording. The script in use does not change:
+ * the approval waits until promoteApproved puts it into a version.
  * `editedText`: the lead's own wording, one spoken sentence per line (or a list). Without it the proposed words are used.
- * Pressing twice, or two leads pressing at once, gives one new version: the second press gets the same
- * version back with created = false.
+ * Two leads pressing at once: the first decision and its wording stand, the second gets approved = false.
  */
 export async function approveProposal(
   id: string,
@@ -760,37 +884,120 @@ export async function approveProposal(
     edited.length > 0 && JSON.stringify(edited) !== JSON.stringify(row.proposed_lines);
   if (lines.length === 0 && row.status === "open") return decisionError("text_required");
 
-  const script = await scriptContent(row.script_version);
-  const applied = applyChange(script, {
-    doubtType: row.doubt_type,
-    action: row.action,
-    stepId: row.step_id,
-    lines,
-  });
-  const label = doubtLabel(row.doubt_type, script);
-  const { data, error } = await db().rpc("approve_proposal", {
+  const { data, error } = await db().rpc("approve_suggestion", {
     p_id: id,
     p_actor: actor.name,
     p_role: actor.role,
-    p_content: applied.content,
     p_final_lines: lines,
     p_edited: wasEdited,
-    p_summary:
-      row.action === "add_line"
-        ? `Step "${applied.title}": added an answer to the doubt "${label}".`
-        : `New step "${applied.title}": an answer to the doubt "${label}".`,
-    p_change: {
-      doubt_type: row.doubt_type,
-      action: row.action,
-      step_id: applied.stepId,
-      added_lines: lines,
-      step_before: applied.before,
-      step_after: applied.after,
-    },
   });
   if (error) return decisionError(error.message);
-  const done = data as { version: number; created: boolean; approved_by: string };
-  return { ok: true, version: done.version, created: done.created, approvedBy: done.approved_by };
+  const done = data as { approved: boolean; approved_by: string };
+  return { ok: true, approved: done.approved, approvedBy: done.approved_by };
+}
+
+/** The sales lead takes an approval back: the suggestion is open again. Refused once it is part of a version. */
+export async function withdrawApproval(id: string, actor: LearningActor): Promise<WithdrawResult> {
+  if (actor.role !== "sales_lead") return decisionError("sales_lead_only");
+  const { data, error } = await db().rpc("withdraw_approval", {
+    p_id: id,
+    p_actor: actor.name,
+    p_role: actor.role,
+  });
+  if (error) return decisionError(error.message);
+  return { ok: true, withdrawn: (data as { withdrawn: boolean }).withdrawn };
+}
+
+/**
+ * The sales lead promotes every approved suggestion together: ONE new script version holds them all,
+ * with who, when, what changed and why. The version before it is not touched. New calls use the newest
+ * version; calls keep the version they started with.
+ * `shown`: the version and the suggestions with their wording as the lead saw them. The database
+ * compares them with what waits, and changes nothing when they differ.
+ * Pressing twice, or two leads pressing at once, gives one new version: the second press gets the same
+ * version back with created = false.
+ */
+export async function promoteApproved(
+  actor: LearningActor,
+  shown: { baseVersion: number; suggestions: { id: string; lines: string[] }[] },
+): Promise<PromoteResult> {
+  if (actor.role !== "sales_lead") return decisionError("sales_lead_only");
+  if (shown.suggestions.length === 0) return decisionError("nothing_approved");
+  // Whatever their status: after a second press they are promoted already, and the database answers
+  // with the finished version.
+  const rows = must(
+    await db()
+      .from("script_proposal")
+      .select("*")
+      .in(
+        "id",
+        shown.suggestions.map((s) => s.id),
+      ),
+  ) as ProposalRow[];
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  const changes: (ScriptChange & { id: string })[] = [];
+  for (const { id, lines } of shown.suggestions) {
+    const row = rowById.get(id);
+    if (!row) return decisionError("approvals_changed");
+    changes.push({ id, doubtType: row.doubt_type, action: row.action, stepId: row.step_id, lines });
+  }
+  const base = must(
+    await db()
+      .from("script_version")
+      .select("content")
+      .eq("version", shown.baseVersion)
+      .maybeSingle(),
+  ) as { content: ScriptContent } | null;
+  if (!base) return decisionError("script_changed");
+
+  const { content, applied } = applyChanges(base.content, changes);
+  const { data, error } = await db().rpc("promote_approved", {
+    p_base: shown.baseVersion,
+    p_actor: actor.name,
+    p_role: actor.role,
+    p_content: content,
+    p_changes: applied.map(({ change, stepId, title, before, after }) => ({
+      proposal_id: change.id,
+      doubt_type: change.doubtType,
+      action: change.action,
+      step_id: stepId,
+      step_title: title,
+      added_lines: change.lines,
+      step_before: before,
+      step_after: after,
+    })),
+    p_summary: applied
+      .map(({ change, title }) => {
+        const label = doubtLabel(change.doubtType, base.content);
+        return change.action === "add_line"
+          ? `Step "${title}": added an answer to the doubt "${label}".`
+          : `New step "${title}": an answer to the doubt "${label}".`;
+      })
+      .join(" "),
+  });
+  if (error) return decisionError(error.message);
+  const done = data as { version: number; created: boolean; promoted_by: string };
+  // Read back, so the confirmation lists what was saved and not what was sent.
+  const saved = must(
+    await db()
+      .from("script_version")
+      .select("content, change")
+      .eq("version", done.version)
+      .single(),
+  ) as { content: ScriptContent; change: Parameters<typeof storedChanges>[0] };
+  return {
+    ok: true,
+    version: done.version,
+    created: done.created,
+    promotedBy: done.promoted_by,
+    added: storedChanges(saved.change).map((change) => ({
+      stepTitle:
+        change.step_title ??
+        saved.content.steps.find((s) => s.id === change.step_id)?.title ??
+        change.step_id,
+      lines: change.added_lines,
+    })),
+  };
 }
 
 /** The sales lead rejects, with a reason. The same doubt is not suggested again for this script version. */

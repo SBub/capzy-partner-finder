@@ -353,6 +353,8 @@ describe("J. what was weak, now closed", () => {
       "simulateGroupStepAction",
       "resetSimulationAction",
       "approveProposalAction",
+      "withdrawApprovalAction",
+      "promoteApprovedAction",
       "rejectProposalAction",
     ]) {
       const body = source
@@ -364,9 +366,11 @@ describe("J. what was weak, now closed", () => {
         "simulateGroup(",
         "resetSimulation(",
         "approveProposal(",
+        "withdrawApproval(",
+        "promoteApproved(",
         "rejectProposal(",
       ]) {
-        const at = body.indexOf(`await ${work}`);
+        const at = body.search(new RegExp(`(await|return) ${work.replace("(", "\\(")}`));
         if (at >= 0) expect(check, name).toBeLessThan(at);
       }
     }

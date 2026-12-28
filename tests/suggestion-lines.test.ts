@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { countLine, decidedLine, distinctLines, sameLine } from "@/components/suggestion-lines";
+import {
+  approvedMessage,
+  countLine,
+  decidedLine,
+  distinctLines,
+  promotedMessage,
+  rejectedMessage,
+  sameLine,
+  withdrawnMessage,
+} from "@/components/suggestion-lines";
 
 describe("proposed lines that repeat each other", () => {
   it("treats lines that differ only in case and punctuation as one", () => {
@@ -53,6 +62,58 @@ describe("the count under a suggestion", () => {
   });
 });
 
+describe("the count under a suggestion carried to a newer version", () => {
+  it("says on which version the calls were made, and only then", () => {
+    expect(countLine("Raised in 6 of 20 simulated calls", 1, 2)).toBe(
+      "Raised in 6 of 20 calls on version 1",
+    );
+    expect(countLine("Raised in 6 of 20 simulated calls", 2, 2)).toBe("Raised in 6 of 20 calls");
+  });
+});
+
+describe("what the page says after an action", () => {
+  const added = [
+    { stepTitle: "Trust", lines: ["TEST one.", "TEST two."] },
+    { stepTitle: "Offer", lines: ["TEST three."] },
+  ];
+
+  it("approved: it waits, and nothing in use changed", () => {
+    expect(
+      approvedMessage("TEST doubt?", { approved: true, approvedBy: "TEST Lead #a1b2c3" }),
+    ).toBe('Approved: "TEST doubt?". It waits to be promoted. The script in use did not change.');
+  });
+
+  it("approved by someone else first: names them, without the person id", () => {
+    expect(
+      approvedMessage("TEST doubt?", { approved: false, approvedBy: "TEST Lead #a1b2c3" }),
+    ).toBe("TEST Lead approved this a moment ago, with the wording shown below.");
+  });
+
+  it("withdrawn and rejected: where the suggestion is now", () => {
+    expect(withdrawnMessage("TEST doubt?")).toBe(
+      'Approval withdrawn: "TEST doubt?" is back under "To decide".',
+    );
+    expect(rejectedMessage("TEST doubt?")).toBe(
+      'Rejected: "TEST doubt?". The script did not change.',
+    );
+  });
+
+  it("promoted: the version in use, and every added sentence with its step", () => {
+    const result = { version: 2, created: true, promotedBy: "TEST Lead #a1b2c3", added };
+    const lines = [
+      "Version 2 is in use from the next call. Added:",
+      'Trust: "TEST one."',
+      'Trust: "TEST two."',
+      'Offer: "TEST three."',
+    ];
+    expect(promotedMessage(result).split("\n")).toEqual(lines);
+    expect(promotedMessage({ ...result, created: false }).split("\n")).toEqual([
+      `TEST Lead promoted these a moment ago. ${lines[0]}`,
+      ...lines.slice(1),
+    ]);
+  });
+});
+
 describe("the line of a decided suggestion", () => {
   const decision = {
     by: "TEST Lead #a1b2c3",
@@ -64,19 +125,29 @@ describe("the line of a decided suggestion", () => {
   };
 
   it("says who approved it, when, and the version that came of it, without the person id", () => {
-    expect(decidedLine({ status: "approved", scriptVersion: 1, decision })).toBe(
-      "approved by TEST Lead, 5 Mar 2030, now version 2",
+    expect(decidedLine({ status: "promoted", scriptVersion: 1, decision })).toBe(
+      "approved by TEST Lead, 5 Mar 2030, promoted in version 2",
     );
+  });
+
+  it("names no version while the approval waits", () => {
+    expect(
+      decidedLine({
+        status: "approved",
+        scriptVersion: 1,
+        decision: { ...decision, resultVersion: null },
+      }),
+    ).toBe("approved by TEST Lead, 5 Mar 2030");
   });
 
   it("says when the wording was changed before approving", () => {
     expect(
       decidedLine({
-        status: "approved",
+        status: "promoted",
         scriptVersion: 1,
         decision: { ...decision, edited: true },
       }),
-    ).toBe("approved with changed wording by TEST Lead, 5 Mar 2030, now version 2");
+    ).toBe("approved with changed wording by TEST Lead, 5 Mar 2030, promoted in version 2");
   });
 
   it("gives the reason of a rejection", () => {
@@ -104,6 +175,15 @@ describe("the line of a decided suggestion", () => {
         decision: { ...decision, resultVersion: 3 },
       }),
     ).toBe("closed by version 3");
+    const answered =
+      "Version 2 already answers this doubt. It is suggested again if it keeps coming up.";
+    expect(
+      decidedLine({
+        status: "superseded",
+        scriptVersion: 1,
+        decision: { ...decision, by: null, resultVersion: null, reason: answered },
+      }),
+    ).toBe(`closed. ${answered}`);
     expect(decidedLine({ status: "superseded", scriptVersion: 4, decision: null })).toBe(
       "closed by version 5",
     );

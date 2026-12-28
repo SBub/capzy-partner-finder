@@ -342,12 +342,13 @@ export function SimulationControls({
           </li>
           <li>the statuses those calls gave: each firm goes back to the status it had before</li>
           <li>
-            script suggestions that rest only on these calls, and script versions approved from them
+            script suggestions that rest only on these calls, and script versions made only from
+            them
           </li>
         </ul>
         <p className="mt-2">
           <span className="font-semibold">Not touched:</span> real calls, the do-not-contact list,
-          and a script version that other calls already use.
+          and a script version that other calls or suggestions still use.
         </p>
         <div className="mt-4 flex justify-end gap-2">
           <Button disabled={resetting} onClick={() => dialog.current?.close()}>

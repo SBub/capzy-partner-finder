@@ -15,7 +15,7 @@ const version = (
   approvedAt: "2030-01-01T00:00:00Z",
   changeSummary: null,
   basedOnSimulatedCalls: false,
-  change: null,
+  changes: [],
   calls: { simulated: 0, real: 0 },
   analysed,
   outcomes,

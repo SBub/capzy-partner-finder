@@ -96,7 +96,7 @@ describe("version 1 against version 2: the numbers of the Results page", () => {
       call_back: { simulated: 1, real: 1 },
       open: { simulated: 1, real: 0 },
     });
-    expect(one.change).toBeNull();
+    expect(one.changes).toEqual([]);
     // In the order of the fixed list, "other" last. A call counts once per doubt, however often it came up.
     expect(
       one.doubts.map((d) => [d.type, d.callsRaised, d.callsNotAnswered, d.simulatedCallsRaised]),
@@ -114,13 +114,15 @@ describe("version 1 against version 2: the numbers of the Results page", () => {
       outcomes: { joined: { simulated: 2, real: 0 } },
       changeSummary: "TEST summary",
       basedOnSimulatedCalls: true,
-      change: {
-        doubtType: "cost",
-        stepId: "offer",
-        addedLines: ["TEST new line."],
-        stepBefore: ["TEST before."],
-        stepAfter: ["TEST before.", "TEST new line."],
-      },
+      changes: [
+        {
+          doubtType: "cost",
+          stepId: "offer",
+          addedLines: ["TEST new line."],
+          stepBefore: ["TEST before."],
+          stepAfter: ["TEST before.", "TEST new line."],
+        },
+      ],
     });
     expect(two.doubts).toEqual([
       {
@@ -131,6 +133,36 @@ describe("version 1 against version 2: the numbers of the Results page", () => {
         simulatedCallsRaised: 1,
       },
     ]);
+  });
+
+  it("reads every shape a version's changes were saved in: none, one, and a set promoted together", async () => {
+    const saved = (doubt_type: string, step_id: string) => ({
+      doubt_type,
+      step_id,
+      added_lines: [`TEST ${doubt_type}.`],
+      step_before: [],
+      step_after: [`TEST ${doubt_type}.`],
+    });
+    database = fakeDb({
+      script_version: [
+        version(1),
+        version(2, { change: saved("cost", "offer") }),
+        version(3, { change: { changes: [saved("fca", "trust"), saved("earnings", "offer")] } }),
+      ],
+    });
+    const { versions } = await versionComparison();
+    expect(versions.map((v) => v.changes.map((c) => `${c.stepId}:${c.doubtType}`))).toEqual([
+      [],
+      ["offer:cost"],
+      ["trust:fca", "offer:earnings"],
+    ]);
+    expect(versions[2].changes[0]).toEqual({
+      doubtType: "fca",
+      stepId: "trust",
+      addedLines: ["TEST fca."],
+      stepBefore: [],
+      stepAfter: ["TEST fca."],
+    });
   });
 
   it("says so when every call counted was simulated", async () => {
