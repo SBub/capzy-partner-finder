@@ -90,6 +90,11 @@ export type CallSheet = {
   askForNote: string;
   /** The true reason for the call, built only from saved facts. */
   openingReason: string;
+  /**
+   * One sentence to open with, written from a quote on the firm's own website, with that quote and
+   * the page it is on. Null when the firm has no saved page or nothing suitable was on it.
+   */
+  openingLine: { line: string; quote: string; sourceUrl: string } | null;
   goodQuestion: string;
   professionalBody: { name: string | null; note: string; sourceUrl?: string };
   sectorsOnWebsite: SectorId[];

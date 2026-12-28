@@ -10,6 +10,9 @@ let stepped: string[];
 let listsMade: { cityKey: string; actor: string }[];
 let searchFails: Error | null;
 let listFails: Error | null;
+let linesAsked: string[];
+let linesLeft: number;
+let linesFail: Error | null;
 const RUN = {
   id: "0b0f4a52-1111-4222-8333-444455556666",
   cityKey: "zz-test-place",
@@ -23,6 +26,13 @@ vi.mock("@/lib/search", () => ({
     if (searchFails) throw searchFails;
     stepped.push(runId);
     return RUN;
+  },
+}));
+vi.mock("@/lib/opening-line", () => ({
+  writeOpeningLinesStep: async (cityKey: string) => {
+    linesAsked.push(cityKey);
+    if (linesFail) throw linesFail;
+    return { written: 2, left: linesLeft, costUsd: 0 };
   },
 }));
 vi.mock("@/lib/actions/first-group", () => ({
@@ -49,6 +59,9 @@ beforeEach(() => {
   listsMade = [];
   searchFails = null;
   listFails = null;
+  linesAsked = [];
+  linesLeft = 0;
+  linesFail = null;
 });
 
 describe("one step of the search, asked for by the page", () => {
@@ -74,7 +87,7 @@ describe("one step of the search, asked for by the page", () => {
   it("runs the step and, for a sales lead on a finished search, makes the first list under their name", async () => {
     expect(await post({ runId: RUN.id })).toEqual({
       status: 200,
-      body: { run: RUN, listError: null },
+      body: { run: RUN, listError: null, openingLinesLeft: 0 },
     });
     expect(stepped).toEqual([RUN.id]);
     expect(listsMade).toEqual([{ cityKey: "zz-test-place", actor: "TEST Lead #abc123" }]);
@@ -84,7 +97,7 @@ describe("one step of the search, asked for by the page", () => {
     actor = { name: "TEST Person #abc123", role: "salesperson" };
     expect(await post({ runId: RUN.id })).toEqual({
       status: 200,
-      body: { run: RUN, listError: null },
+      body: { run: RUN, listError: null, openingLinesLeft: 0 },
     });
     expect(stepped).toEqual([RUN.id]);
     expect(listsMade).toEqual([]);
@@ -94,7 +107,26 @@ describe("one step of the search, asked for by the page", () => {
     listFails = new Error("TEST no firms to choose from");
     expect(await post({ runId: RUN.id })).toEqual({
       status: 200,
-      body: { run: RUN, listError: "TEST no firms to choose from" },
+      body: { run: RUN, listError: "TEST no firms to choose from", openingLinesLeft: 0 },
+    });
+  });
+
+  it("writes opening lines for the finished search's city and says how many firms are left", async () => {
+    linesLeft = 7;
+    actor = { name: "TEST Person #abc123", role: "salesperson" };
+    expect((await post({ runId: RUN.id })).body).toEqual({
+      run: RUN,
+      listError: null,
+      openingLinesLeft: 7,
+    });
+    expect(linesAsked).toEqual(["zz-test-place"]);
+  });
+
+  it("still answers with the search when the opening lines could not be written", async () => {
+    linesFail = new Error("TEST the model service is down");
+    expect(await post({ runId: RUN.id })).toEqual({
+      status: 200,
+      body: { run: RUN, listError: null, openingLinesLeft: 0 },
     });
   });
 
