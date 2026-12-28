@@ -1,6 +1,6 @@
 # Production database migrations. This is the only place that touches the production database:
-# `migrate` applies pending migrations after `develop` is merged into `master` (master is
-# production), `prod-migration-sync` only reads the migration history on a pull request into master.
+# `migrate` applies pending migrations after `develop` is merged into `main` (main is
+# production), `prod-migration-sync` only reads the migration history on a pull request into main.
 # Never `supabase link`: it needs Management API rights. The secret is given only to the steps that
 # need it. While the secret SUPABASE_DB_URL is not set, both jobs print one notice and pass, so the
 # repository is green before production exists.
@@ -8,9 +8,9 @@ name: Migrations
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -26,11 +26,11 @@ jobs:
       group: prod-migrations
       cancel-in-progress: false
     steps:
-      # workflow_dispatch can be started from any branch; only master may migrate production.
-      - name: Require master
-        if: github.ref != 'refs/heads/master'
+      # workflow_dispatch can be started from any branch; only main may migrate production.
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
         run: |
-          echo "::error::Run this workflow from master."
+          echo "::error::Run this workflow from main."
           exit 1
 
       - uses: actions/checkout@v4
@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # The pull request merged into master.
+      # The pull request merged into main.
       - uses: actions/checkout@v4
 
       - name: Check the secret
@@ -75,12 +75,12 @@ jobs:
           HAS_SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL != '' }}
         run: bash scripts/check-prod-secret.sh
 
-      # The current master, to tell its migrations from the new ones.
+      # The current main, to tell its migrations from the new ones.
       - uses: actions/checkout@v4
         if: steps.secret.outputs.ready == 'true'
         with:
-          ref: master
-          path: master-tree
+          ref: main
+          path: main-tree
 
       - name: Mask the parts of the database URL
         if: steps.secret.outputs.ready == 'true'
@@ -98,4 +98,4 @@ jobs:
 
       - name: Compare production with the repository
         if: steps.secret.outputs.ready == 'true'
-        run: bash scripts/check-prod-migrations.sh . master-tree "$RUNNER_TEMP/prod-migrations.txt"
+        run: bash scripts/check-prod-migrations.sh . main-tree "$RUNNER_TEMP/prod-migrations.txt"

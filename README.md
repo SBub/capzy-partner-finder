@@ -182,7 +182,7 @@ constraints in one place.
 ## How quality is ensured
 
 The development gate runs lint, formatting, types, unit tests and database tests, and
-migrations are applied automatically on merge to master. Not done yet: staging, end-to-end
+migrations are applied automatically on merge to main. Not done yet: staging, end-to-end
 tests, an automated smoke test after deploy, and evals for the three AI calls. Evals matter
 most, because today the AI's answers are checked by code for honesty, but their quality is
 not measured.
@@ -306,9 +306,9 @@ yarn test:audit    # the guarantees, one file each
 
 ## Releasing
 
-`develop` is the working branch. `master` is production. A merge into `master` applies the
+`develop` is the working branch. `main` is production. A merge into `main` applies the
 pending migrations to the production database before the new code is served; a pull request
-into `master` first compares production's migration history with the repository. The steps,
+into `main` first compares production's migration history with the repository. The steps,
 the one-time setup and what to do when a job fails are in `docs/ci.md`.
 
 ## Repo layout

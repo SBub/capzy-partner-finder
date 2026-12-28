@@ -1,6 +1,6 @@
 # CI gate
 
-Branches: work happens on `develop`; `master` is production.
+Branches: work happens on `develop`; `main` is production.
 
 ## What runs on every pull request and on every push to `develop` (`.github/workflows/ci.yml`)
 
@@ -10,9 +10,9 @@ Locally: `yarn ci` runs the steps of `check` except the build. `yarn test:db` ru
 
 ## Production migrations (`.github/workflows/migrations.yml`)
 
-When `develop` is merged into `master`, the job `migrate` applies the pending migrations to production with `supabase db push`, one run at a time. A pull request into `master` runs `prod-migration-sync`, which only reads production's migration history and fails when it differs from the repository. Both need the repository secret `SUPABASE_DB_URL`; while it is missing they print one notice and pass.
+When `develop` is merged into `main`, the job `migrate` applies the pending migrations to production with `supabase db push`, one run at a time. A pull request into `main` runs `prod-migration-sync`, which only reads production's migration history and fails when it differs from the repository. Both need the repository secret `SUPABASE_DB_URL`; while it is missing they print one notice and pass.
 
-Order of a release: the migration must finish before the new code serves traffic. In Vercel set the production branch to `master` and add the GitHub check `migrate` under Deployment Checks, so the deployment is promoted only after the migration passed. This is not set up yet. Because the old code runs on the new schema for a moment, a migration must keep the old code working.
+Order of a release: the migration must finish before the new code serves traffic. In Vercel set the production branch to `main` and add the GitHub check `migrate` under Deployment Checks, so the deployment is promoted only after the migration passed. This is not set up yet. Because the old code runs on the new schema for a moment, a migration must keep the old code working.
 
 A migration file is never edited after it reached production: a change is a new file. A new file needs a timestamp later than the last one in production, otherwise `migrate` refuses it.
 
