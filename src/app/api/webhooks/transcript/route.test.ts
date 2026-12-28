@@ -4,17 +4,17 @@ import { SIGNATURE_HEADER, TIMESTAMP_HEADER, signWebhook } from "@/lib/learning/
 import { POST } from "./route";
 
 /**
- * The open address of the app, with the database replaced by a made-up one and "after the response"
- * held back so the test can see what was put off until then.
+ * The address a recording tool delivers to, with the database and the job runner replaced by made-up ones.
  */
 let database: FakeDb;
-let afterResponse: (() => Promise<void>)[];
+let sent: unknown[];
+let runner: () => Promise<void>;
 vi.mock("@/lib/db", async (original) => ({
   ...(await original<typeof import("@/lib/db")>()),
   db: () => database.client,
 }));
-vi.mock("next/server", () => ({
-  after: (work: () => Promise<void>) => void afterResponse.push(work),
+vi.mock("@/lib/background/client", () => ({
+  inngest: { send: async (events: unknown[]) => (sent.push(...events), runner()) },
 }));
 
 const SECRET = "test-only-secret";
@@ -43,31 +43,45 @@ const signed = (rawBody: string, secret = SECRET) => {
 const functionsCalled = () => database.rpcCalls.map((c) => c.name);
 
 beforeEach(() => {
-  afterResponse = [];
+  sent = [];
+  runner = async () => undefined;
   vi.stubEnv("WEBHOOK_SECRET", SECRET);
   database = fakeDb(
-    { call_transcript: [] },
+    {},
     {
       receive_transcript: () => ({ status: "stored" }),
-      delete_expired_transcripts: () => 0,
-      claim_transcripts: () => [],
+      due_work: () => [
+        { kind: "analyse", ref: CALL_ID, script_version: 1, event_id: "analyse:made-up" },
+      ],
     },
   );
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe("the address a recording tool delivers a transcript to", () => {
-  it("answers a rightly signed delivery at once, and puts the analysis of that one call off until after the answer", async () => {
+  it("stores a rightly signed delivery and tells the worker about that one call; it analyses nothing itself", async () => {
     expect(await deliver(body, signed(body))).toEqual({
       status: 200,
       body: { ok: true, status: "stored" },
     });
-    expect(functionsCalled()).toEqual(["receive_transcript"]);
-    expect(afterResponse).toHaveLength(1);
-    await afterResponse[0]();
-    expect(database.rpcCalls.find((c) => c.name === "claim_transcripts")!.args).toMatchObject({
-      p_call_id: CALL_ID,
-      p_limit: 1,
+    expect(functionsCalled()).toEqual(["receive_transcript", "due_work"]);
+    expect(database.rpcCalls[1].args).toMatchObject({ p_ref: CALL_ID });
+    expect(sent).toEqual([
+      { id: "analyse:made-up", name: "transcript/analysis.due", data: { callId: CALL_ID } },
+    ]);
+  });
+
+  it("gives the same answer when the job runner is down: the transcript is stored, and that is what counts", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    runner = async () => {
+      throw new Error("TEST runner is down");
+    };
+    expect(await deliver(body, signed(body))).toEqual({
+      status: 200,
+      body: { ok: true, status: "stored" },
     });
   });
 
@@ -85,7 +99,7 @@ describe("the address a recording tool delivers a transcript to", () => {
       body: { ok: false, status: "bad_signature" },
     });
     expect(database.rpcCalls).toEqual([]);
-    expect(afterResponse).toEqual([]);
+    expect(sent).toEqual([]);
   });
 
   it("starts no analysis for a duplicate or a refused delivery", async () => {
@@ -105,7 +119,7 @@ describe("the address a recording tool delivers a transcript to", () => {
       status: 200,
       body: { ok: false, status: "rejected", reason: "unknown_call" },
     });
-    expect(afterResponse).toEqual([]);
+    expect(sent).toEqual([]);
   });
 
   it("answers with an error, so the sender tries again, when the transcript could not be stored", async () => {
@@ -114,12 +128,6 @@ describe("the address a recording tool delivers a transcript to", () => {
       status: 500,
       body: { ok: false, status: "error" },
     });
-    expect(afterResponse).toEqual([]);
-  });
-
-  it("an analysis that fails after the answer does not undo the stored transcript or throw", async () => {
-    database = fakeDb({}, { receive_transcript: () => ({ status: "stored" }) });
-    expect((await deliver(body, signed(body))).status).toBe(200);
-    await expect(afterResponse[0]()).resolves.toBeUndefined();
+    expect(sent).toEqual([]);
   });
 });

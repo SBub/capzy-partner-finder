@@ -18,13 +18,22 @@ A migration file is never edited after it reached production: a change is a new 
 
 The permanent tables (do-not-contact list, status history, profile at first contact, calls, script versions) refuse UPDATE, DELETE and TRUNCATE: the right to TRUNCATE is taken from the app's role and a trigger refuses it for everyone else. The pgTAP suite checks it.
 
-The record tables (calls, history, statuses, lists, script versions, the do-not-contact list, transcripts, doubts) can be written only through database functions: the app's role has SELECT on them and nothing else. Those functions belong to the no-login role `capzy_records` and run with its rights. A later migration that changes one of them cannot simply `create or replace` it as the migration user: it must take the role for the statement, as the end of `20261228249000_records_written_only_through_functions.sql` shows (grant the role with SET, change, revoke), and keep `security definer`, the pinned `search_path` and the grants. A new function that writes a record table needs the same treatment in its own migration.
+The record tables (calls, history, statuses, lists, script versions, the do-not-contact list, transcripts, doubts, suggestion checks) can be written only through database functions: the app's role has SELECT on them and nothing else. Those functions belong to the no-login role `capzy_records` and run with its rights. A later migration that changes one of them cannot simply `create or replace` it as the migration user: it must take the role for the statement, as the end of `20261228249000_records_written_only_through_functions.sql` shows (grant the role with SET, change, revoke), and keep `security definer`, the pinned `search_path` and the grants. A new function that writes a record table needs the same treatment in its own migration.
 
 The table of script suggestions (`script_proposal`) is stricter than an ordinary table and looser than a record table: from the app's role it takes only a new open suggestion and later its counts. Every decision (approve, withdraw, reject, promote) goes through a function (`approve_suggestion`, `withdraw_approval`, `reject_proposal`, `promote_approved`), because an approval that waits is put into the script by the next promotion.
 
 Release note: a real "do not contact" record (the permanent one) is written only by a real call. Every call is saved as simulated while `CALLS_ARE_SIMULATED` is not set or is `true`; the value `false` is refused when the server starts ("real calls are not built in this prototype"). Do not set it in any environment.
 
 Release note: the login limit reads the client address from the header named by `LOGIN_ADDRESS_HEADER` (default `x-vercel-forwarded-for`, which Vercel sets and a client cannot overwrite), then `x-real-ip`. Behind another platform, set the header that platform writes.
+
+Release note: transcripts are analysed by a job runner (Inngest) that calls the app at `/api/inngest`. It needs two secrets in Vercel, for production only: `INNGEST_EVENT_KEY` (the app sends events) and `INNGEST_SIGNING_KEY` (the app checks that a call comes from the runner). Never set `INNGEST_DEV` there; production ignores it. The order for the first release:
+
+1. Create the app in the runner's dashboard, and compare its limits with what the sweeper alone uses: one run every 2 minutes, 720 a day, before any analysis.
+2. Set both keys in Vercel, then deploy (the migration first, as above).
+3. Let the runner sync `https://<the app>/api/inngest`. If deployment protection covers production, the runner needs a way through it.
+4. Open the checks page and look at "Oldest waiting background work". The first sweep picks up every transcript that was waiting, so the number may be high for a few minutes; then it must fall.
+
+Until the keys are set, transcripts are stored and nothing is analysed. Nothing is lost: the first sweep finds them.
 
 Test set-up that the app's role may not do (a made-up script line, a demo list, a status to start from) goes through `tests/setup/owner.ts`, as the database owner inside the local container.
 

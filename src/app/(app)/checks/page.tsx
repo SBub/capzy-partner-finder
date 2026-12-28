@@ -1,5 +1,6 @@
 import { Suspense } from "react";
-import { CardsSkeleton } from "@/components/Skeleton";
+import { BackgroundWork } from "@/components/BackgroundWork";
+import { CardsSkeleton, LinesSkeleton } from "@/components/Skeleton";
 import { ChecksRunner } from "@/components/ChecksRunner";
 import { card, h1, muted } from "@/components/ui";
 import { requireActor } from "@/lib/auth/server";
@@ -17,6 +18,9 @@ export default function ChecksPage({ searchParams }: Props) {
           with the detail.
         </p>
       </header>
+      <Suspense fallback={<LinesSkeleton lines={1} />}>
+        <BackgroundWork />
+      </Suspense>
       <Suspense fallback={<CardsSkeleton what="the checks" cards={1} />}>
         <Checks searchParams={searchParams} />
       </Suspense>

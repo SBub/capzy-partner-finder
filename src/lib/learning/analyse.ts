@@ -12,8 +12,8 @@ import {
   modelName,
   type LearningDeps,
 } from "./llm";
-import { refreshProposals } from "./proposals";
 import { LEARNING_SETTINGS } from "./settings";
+import type { Steps } from "./steps";
 
 export type VerifiedDoubt = {
   doubt_type: string;
@@ -81,123 +81,124 @@ export function verifyAnalysis(
   return { ok: true, doubts, rejected };
 }
 
-type ClaimedTranscript = { call_id: string; lines: TranscriptLine[] | null; attempts: number };
+/** What became of one run. not_claimed: finished already, out of attempts, or another run has it. */
+export type AnalysisOutcome = "analysed" | "failed" | "not_claimed";
+type Answer = { ok: true; text: string } | { ok: false; reason: string };
 
-/** One model call for one stored transcript, then the checks, then one save. Never throws: a problem becomes status "failed" with its reason. */
-async function analyseOne(
-  t: ClaimedTranscript,
-  deps: LearningDeps,
-): Promise<"analysed" | "failed"> {
-  const fail = async (reason: string) => {
-    must(await db().rpc("fail_analysis", { p_call_id: t.call_id, p_reason: reason.slice(0, 300) }));
-    return "failed" as const;
-  };
-  try {
-    if (!t.lines) return await fail("The transcript text is no longer stored.");
-    const call = must(
-      await db()
-        .from("sales_call")
-        .select("actor, script_version")
-        .eq("id", t.call_id)
-        .maybeSingle(),
-    ) as { actor: string; script_version: number } | null;
-    if (!call) return await fail("The call no longer exists.");
-    const script = must(
-      await db()
-        .from("script_version")
-        .select("content")
-        .eq("version", call.script_version)
-        .single(),
-    ) as { content: ScriptContent };
-    const steps = assembleScript(script.content, { askForNames: [], askOnCall: [] }).steps.map(
-      (s) => ({ id: s.id, say: s.say }),
-    );
-    const stepIds = [...steps.map((s) => s.id), "find_out"];
+const NO_TEXT = "The transcript text is no longer stored.";
+const didNotWork = (reason: string) => `The analysis did not work: ${reason}.`;
 
-    const model = modelFor("analyse", deps);
-    if (!model)
-      return await fail("OPENROUTER_API_KEY is not set, so the transcript was not analysed.");
-    const reply = await model({
-      system: analyseSystem(doubtListText()),
-      user: analyseUserMessage(steps, t.lines),
-    });
-    if (!reply.ok) return await fail(`The analysis did not work: ${reply.reason}.`);
-    const json = parseModelText(reply.text);
-    if (!json.ok) return await fail(`The analysis did not work: ${json.reason}.`);
-    const checked = verifyAnalysis(json.answer, t.lines, stepIds, call.actor);
-    if (!checked.ok) return await fail(`The analysis did not work: ${checked.reason}.`);
-
-    must(
-      await db().rpc("save_analysis", {
-        p_call_id: t.call_id,
-        p_doubts: checked.doubts,
-        p_rejected: checked.rejected,
-        p_model: modelName(),
-      }),
-    );
-    return "analysed";
-  } catch (error) {
-    try {
-      return await fail(
-        `The analysis did not work: ${error instanceof Error ? error.message : "unknown error"}.`,
-      );
-    } catch {
-      return "failed"; // the claim runs out by itself and the transcript is picked up again
-    }
-  }
+/** The call, its own script version's steps and the stored words, or why they cannot be read. */
+async function loadCall(callId: string) {
+  const row = must(
+    await db().from("call_transcript").select("lines").eq("call_id", callId).maybeSingle(),
+  ) as { lines: TranscriptLine[] | null } | null;
+  if (!row?.lines) return { ok: false as const, reason: NO_TEXT };
+  const call = must(
+    await db().from("sales_call").select("actor, script_version").eq("id", callId).maybeSingle(),
+  ) as { actor: string; script_version: number } | null;
+  if (!call) return { ok: false as const, reason: "The call no longer exists." };
+  const script = must(
+    await db().from("script_version").select("content").eq("version", call.script_version).single(),
+  ) as { content: ScriptContent };
+  const steps = assembleScript(script.content, { askForNames: [], askOnCall: [] }).steps.map(
+    (s) => ({ id: s.id, say: s.say }),
+  );
+  return { ok: true as const, actor: call.actor, steps, lines: row.lines };
 }
 
-export type ProcessResult = {
-  analysed: number;
-  failed: number;
-  stillWaiting: number;
-  expiredDeleted: number;
-  proposalsCreated: number;
-};
-
 /**
- * The catch-up step: analyses stored transcripts that are waiting, a few at a time.
+ * Analyses one stored transcript: one model call, then the checks, then one save. It runs in the
+ * background worker, never inside a request, and is safe to start any number of times: the claim in the
+ * database lets one run work, a finished analysis is never redone, and a run that dies lets go by itself
+ * after LEARNING_SETTINGS.claimSeconds. A problem becomes status "failed" with its reason.
  *
- * Why it is built this way: the host is serverless, so there is no worker that stays alive. The webhook
- * answers as soon as the transcript is stored and starts this step after its response (best effort: the
- * platform may stop it). So the same step is also run by the call page, the review page and
- * "Simulate the list". Each transcript is claimed in the database before work starts, so two runs at once
- * never analyse the same one; a run that dies lets go by itself after 150 seconds; saving twice keeps the first.
- *
- * `callId`: only this call, and also when it failed three times already (a person asked for it).
+ * The runner keeps what a step returns, so no step returns the transcript. The model's answer, with its
+ * short quotes, is returned.
  */
-export async function processPending(
-  opts: { limit?: number; callId?: string } = {},
+export async function analyseTranscript(
+  callId: string,
+  steps: Steps,
   deps: LearningDeps = {},
-): Promise<ProcessResult> {
-  // Old transcripts lose their text here too. There is no scheduler; in production this belongs in a daily job.
-  const expiredDeleted = Number(must(await db().rpc("delete_expired_transcripts")) ?? 0);
-  const claimed = must(
-    await db().rpc("claim_transcripts", {
-      p_limit: opts.limit ?? LEARNING_SETTINGS.analyseBatch,
-      p_call_id: opts.callId ?? null,
-      p_max_attempts: LEARNING_SETTINGS.analysisMaxAttempts,
-    }),
-  ) as ClaimedTranscript[];
+): Promise<AnalysisOutcome> {
+  const claimed = await steps.run("claim", async () => {
+    const row = must(
+      await db()
+        .from("call_transcript")
+        .select("status, attempts, text_deleted_at")
+        .eq("call_id", callId)
+        .maybeSingle(),
+    ) as { status: string; attempts: number; text_deleted_at: string | null } | null;
+    // claim_transcripts lets a call asked for by id through whatever its attempts, so they are counted here.
+    if (
+      !row ||
+      row.status === "analysed" ||
+      row.text_deleted_at ||
+      row.attempts >= LEARNING_SETTINGS.analysisMaxAttempts
+    )
+      return false;
+    const rows = must(
+      await db().rpc("claim_transcripts", {
+        p_limit: 1,
+        p_call_id: callId,
+        p_lease_seconds: LEARNING_SETTINGS.claimSeconds,
+        p_max_attempts: LEARNING_SETTINGS.analysisMaxAttempts,
+      }),
+    ) as unknown[];
+    return rows.length > 0;
+  });
+  if (!claimed) return "not_claimed";
 
-  let analysed = 0;
-  let failed = 0;
-  for (const t of claimed ?? []) {
-    if ((await analyseOne(t, deps)) === "analysed") analysed++;
-    else failed++;
+  let problem: string | null;
+  try {
+    const answer = await steps.run("ask-model", async (): Promise<Answer> => {
+      const call = await loadCall(callId);
+      if (!call.ok) return call;
+      const model = modelFor("analyse", deps);
+      if (!model)
+        return {
+          ok: false,
+          reason: "OPENROUTER_API_KEY is not set, so the transcript was not analysed.",
+        };
+      const reply = await model({
+        system: analyseSystem(doubtListText()),
+        user: analyseUserMessage(call.steps, call.lines),
+      });
+      return reply.ok ? reply : { ok: false, reason: didNotWork(reply.reason) };
+    });
+    problem = answer.ok
+      ? await steps.run("verify-and-save", () => verifyAndSave(callId, answer.text))
+      : answer.reason;
+  } catch (error) {
+    // An error that outlived the step's own retries.
+    problem = didNotWork(error instanceof Error ? error.message : "unknown error");
   }
-  let proposalsCreated = 0;
-  if (analysed > 0) {
-    try {
-      proposalsCreated = (await refreshProposals(deps)).created.length;
-    } catch {
-      // A suggestion that could not be written now is written by the next run; the analysis is saved.
-    }
-  }
-  const waiting = await db()
-    .from("call_transcript")
-    .select("call_id", { count: "exact", head: true })
-    .eq("status", "received");
-  if (waiting.error) throw new Error(waiting.error.message);
-  return { analysed, failed, stillWaiting: waiting.count ?? 0, expiredDeleted, proposalsCreated };
+  if (problem === null) return "analysed";
+  const reason = problem.slice(0, 300);
+  await steps.run("fail", async () => {
+    must(await db().rpc("fail_analysis", { p_call_id: callId, p_reason: reason }));
+    return null;
+  });
+  return "failed";
+}
+
+/** Checks the model's answer against the stored words and saves it. Returns the problem, or null when it is saved. */
+async function verifyAndSave(callId: string, text: string): Promise<string | null> {
+  const call = await loadCall(callId);
+  if (!call.ok) return call.reason;
+  const json = parseModelText(text);
+  if (!json.ok) return didNotWork(json.reason);
+  const stepIds = [...call.steps.map((s) => s.id), "find_out"];
+  const checked = verifyAnalysis(json.answer, call.lines, stepIds, call.actor);
+  if (!checked.ok) return didNotWork(checked.reason);
+  // In the same transaction the database writes down that the suggestions of this version need a check.
+  must(
+    await db().rpc("save_analysis", {
+      p_call_id: callId,
+      p_doubts: checked.doubts,
+      p_rejected: checked.rejected,
+      p_model: modelName(),
+    }),
+  );
+  return null;
 }

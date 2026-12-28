@@ -148,6 +148,7 @@ describe("runChecks against the database", () => {
       "no_double_contact",
       "simulated_call_label",
       "transcript_once",
+      "background_work_waiting",
     ]);
     for (const id of [
       "facts_have_sources",

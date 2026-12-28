@@ -9,6 +9,7 @@
     "lint": "eslint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "worker:dev": "bash scripts/worker-dev.sh",
     "check:em-dash": "bash scripts/check-no-em-dash.sh",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
@@ -22,6 +23,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",
+    "inngest": "^4.28.1",
     "next": "16.5.3",
     "posthog-js": "^1.467.13",
     "posthog-node": "^6.13.5",

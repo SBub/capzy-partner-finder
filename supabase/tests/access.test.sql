@@ -156,7 +156,7 @@ select is(
 select is(
   (select string_agg(t || ':' || p, ', ')
      from unnest(array['sales_call', 'status_change', 'firm_status', 'firm_profile_snapshot', 'do_not_contact', 'script_version',
-                       'call_transcript', 'call_doubt', 'transcript_event', 'group_member', 'firm_group', 'simulation_run']) t,
+                       'call_transcript', 'call_doubt', 'transcript_event', 'group_member', 'firm_group', 'simulation_run', 'suggestion_check']) t,
           unnest(array['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) p
     where pg_catalog.has_table_privilege('service_role', 'public.' || t, p)),
   null,

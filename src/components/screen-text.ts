@@ -1,4 +1,4 @@
-import type { ResetResult } from "@/lib/learning/group";
+import type { ResetResult, SimulationProgress } from "@/lib/learning/group";
 
 /** Small pure wordings that more than one screen, or a test, needs to get right. */
 
@@ -50,4 +50,24 @@ export function resetSummary(result: Extract<ResetResult, { ok: true }>): string
       ? ` Script version ${result.keptVersions.join(", ")} is kept: other calls or suggestions use it.`
       : "")
   );
+}
+
+/** What the background worker still has to do for a simulated list, or null when it is all done. */
+export function stillAnalysing(
+  progress: Pick<SimulationProgress, "analysing" | "suggestionCheckWaiting">,
+): { now: string; later: string } | null {
+  if (progress.analysing > 0) {
+    const n = progress.analysing;
+    return {
+      now: n === 1 ? "Analysing 1 conversation" : `Analysing ${n} conversations`,
+      later: `All simulated calls are done. ${n === 1 ? "1 conversation is" : `${n} conversations are`} still being analysed in the background.`,
+    };
+  }
+  if (progress.suggestionCheckWaiting)
+    return {
+      now: "Looking for script improvements",
+      later:
+        "All simulated calls are done. The check for script improvements is still running in the background.",
+    };
+  return null;
 }

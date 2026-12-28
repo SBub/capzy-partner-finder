@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDb, type FakeDb } from "../../../tests/setup/fake-db";
+import { runNow } from "../../../tests/setup/run-now";
 import type { ScriptContent } from "../contracts";
 import type { ModelClient } from "../extract/model";
 import { SCRIPT_V1 } from "../playbook/script-v1";
@@ -20,6 +21,7 @@ import {
   promoteApproved,
   refreshProposals,
   rejectProposal,
+  runSuggestionCheck,
   spokenLinesOf,
   withdrawApproval,
 } from "./proposals";
@@ -373,7 +375,7 @@ const noModel = { models: { draft: null } };
 describe("when a doubt becomes a suggestion", () => {
   it("does not, while it was raised in fewer calls than the threshold", async () => {
     database = seed(LEARNING_SETTINGS.proposalMinCalls - 1, 10);
-    expect(await refreshProposals(noModel)).toEqual({
+    expect(await refreshProposals(VERSION, runNow, noModel)).toEqual({
       scriptVersion: VERSION,
       callsAnalysed: 10,
       created: [],
@@ -384,7 +386,7 @@ describe("when a doubt becomes a suggestion", () => {
 
   it("does, once it was raised and not answered in that many calls, with the counts and the calls behind it", async () => {
     database = seed(LEARNING_SETTINGS.proposalMinCalls, 10);
-    const result = await refreshProposals(noModel);
+    const result = await refreshProposals(VERSION, runNow, noModel);
     expect(result.created).toHaveLength(1);
     expect(database.tables.script_proposal).toHaveLength(1);
     expect(database.tables.script_proposal[0]).toMatchObject({
@@ -415,27 +417,29 @@ describe("when a doubt becomes a suggestion", () => {
       { ...database.tables.call_doubt[0], id: "doubt-again" },
       { ...database.tables.call_doubt[1], id: "doubt-again-2" },
     );
-    expect((await refreshProposals(noModel)).created).toEqual([]);
+    expect((await refreshProposals(VERSION, runNow, noModel)).created).toEqual([]);
   });
 
   it("does not count a doubt the salesperson answered, a doubt outside the list, or a call on another script version", async () => {
     database = seed(5, 10, { answered: true });
-    expect((await refreshProposals(noModel)).created).toEqual([]);
+    expect((await refreshProposals(VERSION, runNow, noModel)).created).toEqual([]);
     database = seed(5, 10, { type: "other" });
-    expect((await refreshProposals(noModel)).created).toEqual([]);
+    expect((await refreshProposals(VERSION, runNow, noModel)).created).toEqual([]);
     database = seed(5, 10);
     for (const doubt of database.tables.call_doubt) doubt.script_version = VERSION - 1;
-    expect((await refreshProposals(noModel)).created).toEqual([]);
+    expect((await refreshProposals(VERSION, runNow, noModel)).created).toEqual([]);
   });
 
   it("uses the threshold a caller gives instead of the usual one", async () => {
     database = seed(1, 4);
-    expect((await refreshProposals({ ...noModel, minCalls: 1 })).created).toHaveLength(1);
+    expect(
+      (await refreshProposals(VERSION, runNow, { ...noModel, minCalls: 1 })).created,
+    ).toHaveLength(1);
   });
 
   it("running again writes no second suggestion, and brings the counts of the open one up to date", async () => {
     database = seed(3, 10);
-    const first = await refreshProposals(noModel);
+    const first = await refreshProposals(VERSION, runNow, noModel);
     database.tables.call_transcript.push({
       call_id: call(10),
       status: "analysed",
@@ -451,7 +455,7 @@ describe("when a doubt becomes a suggestion", () => {
       script_version: VERSION,
       answered: false,
     });
-    const second = await refreshProposals(noModel);
+    const second = await refreshProposals(VERSION, runNow, noModel);
     expect(second).toMatchObject({ created: [], updated: first.created });
     expect(database.tables.script_proposal).toHaveLength(1);
     expect(database.tables.script_proposal[0]).toMatchObject({
@@ -465,7 +469,7 @@ describe("when a doubt becomes a suggestion", () => {
 
   it("leaves a decided suggestion exactly as the sales lead saw it", async () => {
     database = seed(3, 10);
-    await refreshProposals(noModel);
+    await refreshProposals(VERSION, runNow, noModel);
     database.tables.script_proposal[0].status = "rejected";
     database.tables.call_doubt.push({
       id: "doubt-new",
@@ -476,7 +480,10 @@ describe("when a doubt becomes a suggestion", () => {
       script_version: VERSION,
       answered: false,
     });
-    expect(await refreshProposals(noModel)).toMatchObject({ created: [], updated: [] });
+    expect(await refreshProposals(VERSION, runNow, noModel)).toMatchObject({
+      created: [],
+      updated: [],
+    });
     expect(database.tables.script_proposal[0].calls_raised).toBe(3);
     expect(database.tables.script_proposal_call).toHaveLength(3);
   });
@@ -492,7 +499,10 @@ describe("when a doubt becomes a suggestion", () => {
       calls_raised: 3,
       calls_analysed: 10,
     });
-    expect(await refreshProposals(noModel)).toMatchObject({ created: [], updated: [] });
+    expect(await refreshProposals(VERSION, runNow, noModel)).toMatchObject({
+      created: [],
+      updated: [],
+    });
     expect(database.tables.script_proposal).toHaveLength(1);
     expect(database.tables.script_proposal[0]).toMatchObject({
       calls_raised: 3,
@@ -501,9 +511,23 @@ describe("when a doubt becomes a suggestion", () => {
     expect(database.tables.script_proposal_call).toEqual([]);
   });
 
+  it("suggests nothing for a version that is no longer the newest of its line, or that is gone", async () => {
+    database = seed(LEARNING_SETTINGS.proposalMinCalls, 10);
+    database.tables.script_version[0].version = VERSION - 1;
+    for (const rows of [database.tables.call_doubt, database.tables.call_transcript])
+      for (const row of rows)
+        Object.assign(row, {
+          script_version: VERSION - 1,
+          sales_call: { script_version: VERSION - 1 },
+        });
+    for (const version of [VERSION - 1, VERSION - 2])
+      expect(await refreshProposals(version, runNow, noModel)).toMatchObject({ created: [] });
+    expect(database.tables.script_proposal).toEqual([]);
+  });
+
   it("suggests no wording for a doubt only the company can answer", async () => {
     database = seed(3, 10, { type: "fca" });
-    await refreshProposals(noModel);
+    await refreshProposals(VERSION, runNow, noModel);
     expect(database.tables.script_proposal[0]).toMatchObject({
       doubt_type: "fca",
       proposed_lines: [],
@@ -518,7 +542,7 @@ describe("the wording of a new suggestion", () => {
     async () => ({ ok: true, text });
   const wordingAfter = async (model: ModelClient) => {
     database = seed(3, 10);
-    await refreshProposals({ models: { draft: model } });
+    await refreshProposals(VERSION, runNow, { models: { draft: model } });
     return database.tables.script_proposal[0] as {
       proposed_lines: string[];
       wording_source: string;
@@ -561,10 +585,58 @@ describe("the wording of a new suggestion", () => {
   });
 });
 
+describe("a suggestion check of the background worker", () => {
+  const CHECK = "check-1";
+  const checkDb = (
+    finish: () => unknown,
+    claimed: unknown[] = [{ script_version: VERSION, requests: 2 }],
+  ) => {
+    database = seed(3, 10);
+    database = fakeDb(
+      database.tables,
+      {
+        latest_script_version: () => VERSION,
+        claim_suggestion_check: () => claimed,
+        finish_suggestion_check: finish,
+        release_suggestion_check: () => null,
+      },
+      NEW_ROW,
+    );
+  };
+  const argsOf = (name: string) =>
+    database.rpcCalls.filter((c) => c.name === name).map((c) => c.args);
+
+  it("writes the suggestion and closes only what was asked for when it was claimed", async () => {
+    checkDb(() => true);
+    expect(await runSuggestionCheck(CHECK, runNow, noModel)).toBe("done");
+    expect(database.tables.script_proposal).toHaveLength(1);
+    expect(argsOf("finish_suggestion_check")).toEqual([{ p_id: CHECK, p_requests: 2 }]);
+  });
+
+  it("says it is still open when it was asked for again meanwhile", async () => {
+    checkDb(() => false);
+    expect(await runSuggestionCheck(CHECK, runNow, noModel)).toBe("open");
+  });
+
+  it("does nothing when another run has it or it is closed", async () => {
+    checkDb(() => true, []);
+    expect(await runSuggestionCheck(CHECK, runNow, noModel)).toBe("not_claimed");
+    expect(database.tables.script_proposal).toEqual([]);
+  });
+
+  it("lets go with the reason when it cannot finish, so that it can be sent again", async () => {
+    checkDb(() => ({ error: "TEST connection lost" }));
+    expect(await runSuggestionCheck(CHECK, runNow, noModel)).toBe("failed");
+    expect(argsOf("release_suggestion_check")).toEqual([
+      { p_id: CHECK, p_error: expect.stringContaining("TEST connection lost") },
+    ]);
+  });
+});
+
 describe("what the review page reads", () => {
   beforeEach(async () => {
     database = seed(3, 10);
-    await refreshProposals(noModel);
+    await refreshProposals(VERSION, runNow, noModel);
   });
 
   it("shows the one step as it is and as it would be, the calls behind it, and that they were simulated", async () => {
@@ -676,7 +748,7 @@ describe("the sales lead's decision", () => {
     approvals = [];
     rejections = [];
     database = seed(3, 10);
-    await refreshProposals(noModel);
+    await refreshProposals(VERSION, runNow, noModel);
     proposalId = String(database.tables.script_proposal[0].id);
     database = fakeDb(
       database.tables,

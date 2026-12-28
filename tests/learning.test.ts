@@ -8,7 +8,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db, must } from "@/lib/db";
 import type { ModelClient } from "@/lib/extract/model";
-import { processPending, verifyAnalysis } from "@/lib/learning/analyse";
+import { verifyAnalysis } from "@/lib/learning/analyse";
 import { buildBeats, buildConversation } from "@/lib/learning/conversation";
 import { DOUBT_TYPES, OTHER_DOUBT } from "@/lib/learning/doubts";
 import { resetSimulation, simulateGroup, simulationProgress } from "@/lib/learning/group";
@@ -45,6 +45,7 @@ import {
   ownerSql,
   ownerUpdate,
 } from "./setup/owner";
+import { analyseNow, runDueWork, runNow } from "./setup/run-now";
 
 const LEAD = { name: "TEST Lead", role: "sales_lead" as const };
 const SECOND_LEAD = { name: "TEST Second Lead", role: "sales_lead" as const };
@@ -153,8 +154,8 @@ async function analysedCall(
   const firm = await makeFirm();
   const callId = await startCall(firm.id, version);
   expect((await deliver(callId, talk(accountantSays))).body.status).toBe("stored");
-  const done = await processPending({ callId, limit: 1 }, deps);
-  expect(done.analysed).toBe(1);
+  const done = await analyseNow(callId, deps);
+  expect(done).toBe("analysed");
   return { firmId: firm.id, callId };
 }
 
@@ -458,8 +459,8 @@ describe("the transcript webhook", () => {
 
     // Analysed once: a second run finds nothing to do and the doubts are not doubled.
     const deps = { line: line.name, models: { analyse: COMMISSION_ANALYST } };
-    expect((await processPending({ callId, limit: 1 }, deps)).analysed).toBe(1);
-    expect((await processPending({ callId, limit: 1 }, deps)).analysed).toBe(0);
+    expect(await analyseNow(callId, deps)).toBe("analysed");
+    expect(await analyseNow(callId, deps)).toBe("not_claimed");
     expect(must(await db().from("call_doubt").select("id").eq("call_id", callId))).toHaveLength(1);
   });
 
@@ -548,10 +549,9 @@ describe("the analysis", () => {
         },
       ],
     });
-    expect(
-      (await processPending({ callId, limit: 1 }, { line: line.name, models: { analyse: model } }))
-        .analysed,
-    ).toBe(1);
+    expect(await analyseNow(callId, { line: line.name, models: { analyse: model } })).toBe(
+      "analysed",
+    );
     const t = await transcriptRow(callId);
     expect(t).toMatchObject({ status: "analysed", doubts_kept: 1, doubts_rejected: 2 });
     const learning = await getCallLearning(callId);
@@ -581,10 +581,7 @@ describe("the analysis", () => {
         text: JSON.stringify({ doubts: [], approve_version: 2, action: "approve" }),
       };
     };
-    const first = await processPending(
-      { callId, limit: 1 },
-      { line: line.name, models: { analyse: obedient } },
-    );
+    const first = await analyseNow(callId, { line: line.name, models: { analyse: obedient } });
     const marker = seen.user.match(/<transcript marker="([0-9a-f]{16})">/)![1];
     const open = seen.user.indexOf(`<transcript marker="${marker}">`);
     const close = seen.user.indexOf(`</transcript marker="${marker}">`);
@@ -595,7 +592,7 @@ describe("the analysis", () => {
     expect(seen.system).not.toContain(INJECTION);
 
     // 2. A model that obeys anyway returns a shape we do not accept: the analysis fails, and that is all.
-    expect(first).toMatchObject({ analysed: 0, failed: 1 });
+    expect(first).toBe("failed");
     expect(await transcriptRow(callId)).toMatchObject({ status: "failed" });
     expect(await versionsOf(line.name)).toEqual([line.base]);
     expect(await openProposalsCount({ line: line.name })).toBe(0);
@@ -612,14 +609,9 @@ describe("the analysis", () => {
         },
       ],
     });
-    expect(
-      (
-        await processPending(
-          { callId, limit: 1 },
-          { line: line.name, models: { analyse: inventing } },
-        )
-      ).analysed,
-    ).toBe(1);
+    expect(await analyseNow(callId, { line: line.name, models: { analyse: inventing } })).toBe(
+      "analysed",
+    );
     expect(await transcriptRow(callId)).toMatchObject({
       status: "analysed",
       doubts_kept: 0,
@@ -637,28 +629,18 @@ describe("the analysis", () => {
       ok: false,
       reason: "the model service could not be reached",
     });
-    expect(
-      (await processPending({ callId, limit: 1 }, { line: line.name, models: { analyse: down } }))
-        .failed,
-    ).toBe(1);
+    expect(await analyseNow(callId, { line: line.name, models: { analyse: down } })).toBe("failed");
     const failed = await getCallLearning(callId);
     expect(failed?.transcript).toMatchObject({ status: "failed" });
     expect(failed?.transcript?.statusReason).toContain("could not be reached");
     expect(failed?.transcript?.lines).toHaveLength(2);
     // No key at all is a failure with a plain reason too, not a crash.
-    expect(
-      (await processPending({ callId, limit: 1 }, { line: line.name, models: {} })).failed,
-    ).toBe(1);
+    expect(await analyseNow(callId, { line: line.name, models: {} })).toBe("failed");
     expect((await transcriptRow(callId))?.status_reason).toContain("OPENROUTER_API_KEY");
 
     expect(
-      (
-        await processPending(
-          { callId, limit: 1 },
-          { line: line.name, models: { analyse: COMMISSION_ANALYST } },
-        )
-      ).analysed,
-    ).toBe(1);
+      await analyseNow(callId, { line: line.name, models: { analyse: COMMISSION_ANALYST } }),
+    ).toBe("analysed");
     expect((await getCallLearning(callId))?.doubts).toHaveLength(1);
   });
 
@@ -689,7 +671,7 @@ describe("the suggestion for the sales lead", () => {
     const line = await makeLine();
     const deps = { line: line.name, models: { analyse: COMMISSION_ANALYST } };
     for (let i = 0; i < 3; i++) await analysedCall(line.base, deps, "Yes, that all sounds fine.");
-    const refreshed = await refreshProposals(deps);
+    const refreshed = await refreshProposals(line.base, runNow, deps);
     expect(refreshed).toMatchObject({ scriptVersion: line.base, callsAnalysed: 3, created: [] });
     expect(await openProposals({ line: line.name })).toEqual([]);
   });
@@ -716,7 +698,7 @@ describe("the suggestion for the sales lead", () => {
     });
     expect(await openProposalsCount({ line: line.name })).toBe(0);
 
-    await analysedCall(line.base, deps); // the third unanswered one: processPending writes the suggestion
+    await analysedCall(line.base, deps); // the third unanswered one: its suggestion check writes the suggestion
     const open = await openProposals({ line: line.name });
     expect(open).toHaveLength(1);
     const p = open[0];
@@ -742,7 +724,7 @@ describe("the suggestion for the sales lead", () => {
     );
 
     // Again, and with a fourth call: still one suggestion, with its counts brought up to date.
-    expect((await refreshProposals(deps)).created).toEqual([]);
+    expect((await refreshProposals(line.base, runNow, deps)).created).toEqual([]);
     await analysedCall(line.base, deps);
     const again = await openProposals({ line: line.name });
     expect(again).toHaveLength(1);
@@ -973,6 +955,7 @@ describe("the suggestion for the sales lead", () => {
     const groupId = await makeGroup(firms.map((f) => f.id));
     const run = await simulateGroup(groupId, LEAD, { limit: 5 }, deps);
     expect(run.ok && run.done).toBe(true);
+    await runDueWork({ line: line.name }, deps);
     const newCalls = must(
       await db()
         .from("sales_call")
@@ -1154,11 +1137,7 @@ describe("simulate the list, and reset", () => {
     expect(first).toMatchObject({ ok: true, done: false, remaining: 3 });
     if (!first.ok) return;
     expect(first.processed).toHaveLength(2);
-    expect(
-      first.processed.every(
-        (p) => p.analysis === "analysed" && p.written === "template" && p.result !== null,
-      ),
-    ).toBe(true);
+    expect(first.processed.every((p) => p.written === "template" && p.result !== null)).toBe(true);
 
     // Two presses at the same moment, then until done.
     const [x, y] = await Promise.all([
@@ -1213,6 +1192,13 @@ describe("simulate the list, and reset", () => {
           c.ended_at !== null,
       ),
     ).toBe(true);
+    // The run is done, and its conversations wait for the background worker.
+    expect(await simulationProgress(groupId, { line: line.name })).toMatchObject({
+      withResult: 4,
+      analysed: 0,
+      analysing: 4,
+    });
+    await runDueWork({ line: line.name }, deps);
     expect(await simulationProgress(groupId, { line: line.name })).toMatchObject({
       total: 5,
       simulated: 4,
@@ -1220,6 +1206,8 @@ describe("simulate the list, and reset", () => {
       withResult: 4,
       analysed: 4,
       analysisFailed: 0,
+      analysing: 0,
+      suggestionCheckWaiting: false,
       notStarted: 1,
       realCalls: 0,
     });
@@ -1271,7 +1259,7 @@ describe("simulate the list, and reset", () => {
           p_result: "not_interested",
         }),
       );
-      expect((await processPending({ callId, limit: 1 }, deps)).analysed).toBe(1);
+      expect(await analyseNow(callId, deps)).toBe("analysed");
     }
     const [proposal] = await openProposals({ line: line.name });
     expect(await approveProposal(proposal.id, LEAD)).toMatchObject({ ok: true, approved: true });
@@ -1633,6 +1621,6 @@ describe("transcripts are deleted after 90 days", () => {
     expect(learning?.doubts).toHaveLength(1);
     // A transcript that is not old keeps its words, and a deleted one is never analysed again.
     expect((await transcriptRow(fresh.callId))?.lines).toHaveLength(2);
-    expect((await processPending({ callId, limit: 1 }, deps)).analysed).toBe(0);
+    expect(await analyseNow(callId, deps)).toBe("not_claimed");
   });
 });

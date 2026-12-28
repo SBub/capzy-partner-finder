@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { missingSourcesText, resetSummary, settingText } from "@/components/screen-text";
+import {
+  missingSourcesText,
+  resetSummary,
+  settingText,
+  stillAnalysing,
+} from "@/components/screen-text";
 
 describe("a list rule setting in plain words", () => {
   it("writes simple values as they are", () => {
@@ -82,5 +87,25 @@ describe("the message after Reset simulated calls", () => {
     expect(resetSummary({ ...base, keptVersions: [2] })).toBe(
       "Removed: 20 simulated calls. 20 firms are back to the earlier status. Script version 2 is kept: other calls or suggestions use it.",
     );
+  });
+});
+
+describe("what is said while a simulated list is being analysed", () => {
+  it("counts the conversations that still wait", () => {
+    expect(stillAnalysing({ analysing: 12, suggestionCheckWaiting: true })).toEqual({
+      now: "Analysing 12 conversations",
+      later:
+        "All simulated calls are done. 12 conversations are still being analysed in the background.",
+    });
+    expect(stillAnalysing({ analysing: 1, suggestionCheckWaiting: false })?.later).toBe(
+      "All simulated calls are done. 1 conversation is still being analysed in the background.",
+    );
+  });
+
+  it("does not call the result final while the check for suggestions is owed", () => {
+    expect(stillAnalysing({ analysing: 0, suggestionCheckWaiting: true })?.now).toBe(
+      "Looking for script improvements",
+    );
+    expect(stillAnalysing({ analysing: 0, suggestionCheckWaiting: false })).toBeNull();
   });
 });

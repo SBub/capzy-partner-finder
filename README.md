@@ -163,7 +163,10 @@ example data are marked and not counted. It measures the product, not individual
           |            |               |              +--> PostHog (usage events only)
           |            |               |
           |            |               +--> POST /api/webhooks/transcript  <-- recording tool
-          |            |                    (signed, each event once)          (simulated today)
+          |            |                    (signed, stored once)              (simulated today)
+          |            |
+          |            |    Job runner (Inngest) --> /api/inngest, one step per request
+          |            |      transcript analysis, suggestion check, sweeper every 2 minutes
           |            v
           |      Background search, in small resumable steps
           |        Companies House   firms, directors, owners, companies at an address
@@ -178,6 +181,14 @@ example data are marked and not counted. It measures the product, not individual
      statuses, history, calls | do not contact | script versions, transcripts, analysis
 ```
 
+The webhook only stores. In the same transaction the database holds what is owed: a transcript
+that is not analysed, or a script version whose suggestions need a check. An event then wakes the
+job runner, which does the work in steps and repeats only a step that failed. The event carries
+ids, never words from a call. The database decides who may do the work, so an event may be lost or
+sent twice: every 2 minutes a sweeper sends whatever is still owed. "Run simulated calls" uses the
+same path. The checks page shows how long the oldest item has waited; above 5 minutes the check
+fails.
+
 Pages read only the database. Outside services are called by the background search, with one
 exception: the firm page asks Google for the practice's phone number live, in its own slot
 with a 3 second limit, because Google's terms forbid storing it.
@@ -190,20 +201,25 @@ separate programs talking over a network. Any of them can fail, be slow, answer 
 answer late. One Postgres database holds everything, so the guarantees are transactions and
 constraints in one place.
 
-| What can go wrong                                       | Technique                                                                                             | Where                                 |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| A city search stops half-way, or is started twice       | One running search per city, a lease with an expiry, progress saved after each page                   | `search_run`, `src/lib/search`        |
-| Two sources describe one firm                           | A link row between the two records, never an overwrite, so a wrong match can be undone                | `firm_link`                           |
-| A new search while someone is calling                   | Search writes facts only. Statuses and calls live in their own tables and a search never touches them | schema                                |
-| Two people press Call                                   | A lock per practice, then a lease with an expiry, in one database function                            | `start_call`                          |
-| The browser is closed mid-call                          | The lease expires; the open call is closed as "not recorded", never as a guessed result               | `start_call`, `record_result`         |
-| A list is created twice                                 | One list per city and sequence number, by a unique constraint                                         | `firm_group`                          |
-| The AI invents a quote                                  | Every quote must be an exact piece of the saved text, or the answer is dropped                        | `src/lib/extract`, `src/lib/learning` |
-| A page or transcript contains instructions for the AI   | The text is passed as data, the questions are fixed, the model has no tools, the output is validated  | same                                  |
-| A transcript arrives twice, late, or for the wrong call | Signature check, each event id once, attached only to a call that agreed to recording                 | webhook route                         |
-| Two promotions at once                                  | Under one lock: base version, undecided suggestions, approved wordings are checked; one new version   | `promote_approved`                    |
-| An outside service is down                              | Pages read saved data; the search retries later and says what is missing                              | pages, `search_run`                   |
-| "Do not contact" must survive everything                | A separate table with no link to the firm row, never changed or deleted                               | `do_not_contact`                      |
+| What can go wrong                                                       | Technique                                                                                                                              | Where                                 |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| A city search stops half-way, or is started twice                       | One running search per city, a lease with an expiry, progress saved after each page                                                    | `search_run`, `src/lib/search`        |
+| Two sources describe one firm                                           | A link row between the two records, never an overwrite, so a wrong match can be undone                                                 | `firm_link`                           |
+| A new search while someone is calling                                   | Search writes facts only. Statuses and calls live in their own tables and a search never touches them                                  | schema                                |
+| Two people press Call                                                   | A lock per practice, then a lease with an expiry, in one database function                                                             | `start_call`                          |
+| The browser is closed mid-call                                          | The lease expires; the open call is closed as "not recorded", never as a guessed result                                                | `start_call`, `record_result`         |
+| A list is created twice                                                 | One list per city and sequence number, by a unique constraint                                                                          | `firm_group`                          |
+| The AI invents a quote                                                  | Every quote must be an exact piece of the saved text, or the answer is dropped                                                         | `src/lib/extract`, `src/lib/learning` |
+| A page or transcript contains instructions for the AI                   | The text is passed as data, the questions are fixed, the model has no tools, the output is validated                                   | same                                  |
+| A transcript arrives twice, late, or for the wrong call                 | Signature check, each event id once, attached only to a call that agreed to recording                                                  | webhook route                         |
+| A transcript is stored and its analysis never starts, or stops half-way | The stored row is the outbox: a sweeper sends it again, under a new event id after each attempt; three failures set it aside for Retry | `due_work`, `src/lib/background`      |
+| A call is analysed and the check for suggestions is lost                | The analysis and the request for the check are saved in one transaction; a request during a check runs it once more                    | `suggestion_check`                    |
+| The same recording arrives under two event ids                          | A hash of the call and its words, unique in the database: the second one is answered as a duplicate                                    | `receive_transcript`                  |
+| An event is sent twice, or lost                                         | An event only wakes the worker; a claim with an expiry in the database lets one run work, and a finished one is never redone           | `claim_transcripts`                   |
+| The worker is down                                                      | The webhook still stores and answers; the age of the oldest waiting item is on the checks page and in the log                          | `background_work_age`                 |
+| Two promotions at once                                                  | Under one lock: base version, undecided suggestions, approved wordings are checked; one new version                                    | `promote_approved`                    |
+| An outside service is down                                              | Pages read saved data; the search retries later and says what is missing                                                               | pages, `search_run`                   |
+| "Do not contact" must survive everything                                | A separate table with no link to the firm row, never changed or deleted                                                                | `do_not_contact`                      |
 
 ## How quality is ensured
 
@@ -213,13 +229,13 @@ tests, an automated smoke test after deploy, and evals for the three AI calls. E
 most, because today the AI's answers are checked by code for honesty, but their quality is
 not measured.
 
-| Layer                        | What it checks                                                                                                                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit tests                   | The rules that pick the list, the name and postcode matching, the script assembly, the quote checks, the analytics filter.                                                                    |
-| Database tests               | The guarantees in the table above, against a real local database, including calls started at the same moment.                                                                                 |
-| Audit tests (`tests/audit/`) | One file per guarantee, written by an independent review. A gap is recorded as a test marked as an expected failure until it is fixed.                                                        |
-| Checks page in the app       | Ten checks a reviewer can run on the live list: every fact has a source, every quote is in its page, nobody on the list is "do not contact", nothing can phone or email, no city in the code. |
-| CI                           | See `docs/ci.md` for each step and for what is not done.                                                                                                                                      |
+| Layer                        | What it checks                                                                                                                                                                                                                |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit tests                   | The rules that pick the list, the name and postcode matching, the script assembly, the quote checks, the analytics filter.                                                                                                    |
+| Database tests               | The guarantees in the table above, against a real local database, including calls started at the same moment.                                                                                                                 |
+| Audit tests (`tests/audit/`) | One file per guarantee, written by an independent review. A gap is recorded as a test marked as an expected failure until it is fixed.                                                                                        |
+| Checks page in the app       | Eleven checks a reviewer can run on the live list: every fact has a source, every quote is in its page, nobody on the list is "do not contact", nothing can phone or email, no city in the code, no background work is stuck. |
+| CI                           | See `docs/ci.md` for each step and for what is not done.                                                                                                                                                                      |
 
 ## AI quality: what is checked and what is not
 
@@ -268,30 +284,37 @@ a category gets worse. A suggestion the sales lead rejects becomes a new case.
   Someone who keeps sending wrong passwords from many addresses holds the second limit shut
   for as long as they keep going. That is the price of a single shared password.
 - **Version 2 looking better is a property of the simulator**, by a stated rule, not evidence.
-- **No scheduler.** Expired transcripts are deleted and analyses caught up when a related
-  page or action runs. Production should schedule both, and should start the next search
-  automatically when the uncalled firms run low.
+- **The sweeper runs in the same job runner as the worker.** When the runner itself is down,
+  nothing is lost and nothing is swept: only the number on the checks page shows it, to a person
+  who looks. Nobody is alerted.
+- **The job runner keeps what each step returned.** That includes the AI's answer with its short
+  quotes from the call, never the transcript. This is fine for made-up calls; before real ones
+  the step results need encryption.
+- **The call page asks every few seconds whether the analysis is ready.** It only reads; the
+  result is not pushed to the page.
+- **The search has no schedule.** The next one should start by itself when the uncalled firms
+  run low.
 - **Not built:** see "Future steps" below.
 
 ## Future steps
 
 This is a solid prototype, not a production app. The first three are the next things to improve; the rest follow in the order I would do them:
 
-| Step                                                                       | Why                                                                                                                                                                                                                                                |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Responsive design                                                          | The screens are built for a desktop browser, at least 1100 pixels wide. On a phone or a narrow window the tables and the two-column pages are not usable yet.                                                                                      |
-| Instrumentation: logs, traces and timings                                  | Today a slow search step, a failed AI call or a late background analysis is only visible in the hosting platform's raw logs. Structured logs and traces would show where time and money go, per step and per AI call.                              |
-| An error reporting tool                                                    | Errors are caught and shown to the person, but nobody is told. An error tracker (for example Sentry, or PostHog error tracking, since PostHog is already in the project) would group them, alert, and link each one to the release that caused it. |
-| Evals for the three AI calls                                               | Today the AI's answers are checked by code for honesty, but their quality is not measured.                                                                                                                                                         |
-| Prompts in a prompt management system (such as Braintrust or PostHog)      | Prompts are versioned, compared and evaluated without a deploy. Goes together with evals.                                                                                                                                                          |
-| Production gate: end-to-end tests and an automated smoke test after deploy | The development gate exists; nothing yet proves a release works on the live site.                                                                                                                                                                  |
-| Staging environment                                                        | Migrations and data loads are tried somewhere that is not production.                                                                                                                                                                              |
-| Real calls through a telephony and transcript service                      | Every call in the prototype is simulated. A real call needs the webhook adapter for the chosen service, and only a real call writes a permanent "do not contact" record.                                                                           |
-| Reminders for reserved firms and call-backs                                | Today a reservation simply expires after an hour and a call-back date is only shown on the firm. The reminder goes to the salesperson, inside the tool.                                                                                            |
-| Script version history with preview and switching                          | Every version is already kept in the database; there is no screen to browse or switch them.                                                                                                                                                        |
-| Live own-brand preview page for the accountant                             | The script promises a page in the accountant's own brand; showing it during the call is a differentiator.                                                                                                                                          |
-| Background search and monthly refresh of facts                             | A search advances only while a page or the script drives it. Production should schedule it and start the next one when uncalled firms run low.                                                                                                     |
-| A person decides possible duplicates                                       | Pairs the tool is not sure about are listed, but nobody can yet mark them "same" or "different".                                                                                                                                                   |
+| Step                                                                       | Why                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Responsive design                                                          | The screens are built for a desktop browser, at least 1100 pixels wide. On a phone or a narrow window the tables and the two-column pages are not usable yet.                                                                                                        |
+| Instrumentation: logs, traces and timings                                  | Today a slow search step or a failed AI call is only visible in the hosting platform's raw logs; late background work also shows on the checks page, but nobody is alerted. Structured logs and traces would show where time and money go, per step and per AI call. |
+| An error reporting tool                                                    | Errors are caught and shown to the person, but nobody is told. An error tracker (for example Sentry, or PostHog error tracking, since PostHog is already in the project) would group them, alert, and link each one to the release that caused it.                   |
+| Evals for the three AI calls                                               | Today the AI's answers are checked by code for honesty, but their quality is not measured.                                                                                                                                                                           |
+| Prompts in a prompt management system (such as Braintrust or PostHog)      | Prompts are versioned, compared and evaluated without a deploy. Goes together with evals.                                                                                                                                                                            |
+| Production gate: end-to-end tests and an automated smoke test after deploy | The development gate exists; nothing yet proves a release works on the live site.                                                                                                                                                                                    |
+| Staging environment                                                        | Migrations and data loads are tried somewhere that is not production.                                                                                                                                                                                                |
+| Real calls through a telephony and transcript service                      | Every call in the prototype is simulated. A real call needs the webhook adapter for the chosen service, and only a real call writes a permanent "do not contact" record.                                                                                             |
+| Reminders for reserved firms and call-backs                                | Today a reservation simply expires after an hour and a call-back date is only shown on the firm. The reminder goes to the salesperson, inside the tool.                                                                                                              |
+| Script version history with preview and switching                          | Every version is already kept in the database; there is no screen to browse or switch them.                                                                                                                                                                          |
+| Live own-brand preview page for the accountant                             | The script promises a page in the accountant's own brand; showing it during the call is a differentiator.                                                                                                                                                            |
+| Background search and monthly refresh of facts                             | A search advances only while a page or the script drives it. The job runner that analyses the calls could drive it too, and start the next one when uncalled firms run low.                                                                                          |
+| A person decides possible duplicates                                       | Pairs the tool is not sure about are listed, but nobody can yet mark them "same" or "different".                                                                                                                                                                     |
 
 ## How to run it
 
@@ -312,6 +335,15 @@ yarn dev                          # http://localhost:3000
 ```
 
 Sign in with the password from `APP_PASSWORD`, then choose a name and a role.
+
+Transcripts are analysed by a job runner. Set `INNGEST_DEV=1` in `.env.development` and start it in
+a second terminal; it runs in Docker and shows its runs at http://localhost:8288:
+
+```bash
+yarn worker:dev                   # with PORT=... when the app is not on 3000
+```
+
+Without it everything else works: transcripts are stored and wait until it is started.
 
 ### Search a city and pick its list
 
@@ -345,18 +377,19 @@ the one-time setup and what to do when a job fails are in `docs/ci.md`.
 
 ## Repo layout
 
-| Path                                | What is there                                                        |
-| ----------------------------------- | -------------------------------------------------------------------- |
-| `src/app`                           | Pages, the search step route, the transcript webhook                 |
-| `src/components`                    | Screens' building blocks                                             |
-| `src/lib/search`, `src/lib/sources` | The city search and the outside services                             |
-| `src/lib/extract`                   | Reading websites with the AI model, quote checks                     |
-| `src/lib/pick`                      | The rules that choose and order the list, practices                  |
-| `src/lib/playbook`                  | The script, the doubts and answers, the call sheet                   |
-| `src/lib/learning`                  | Simulated calls, transcripts, analysis, suggestions, script versions |
-| `src/lib/checks`                    | The ten checks                                                       |
-| `src/lib/analytics`                 | The fixed list of usage events                                       |
-| `supabase/migrations`               | The schema and the database functions                                |
-| `supabase/tests`, `tests`           | Database tests and application tests                                 |
-| `scripts`                           | Search, pick, checks and CI helpers                                  |
-| `docs/ci.md`                        | The CI gate and what is not done                                     |
+| Path                                | What is there                                                                |
+| ----------------------------------- | ---------------------------------------------------------------------------- |
+| `src/app`                           | Pages, the search step route, the transcript webhook, the job runner's route |
+| `src/components`                    | Screens' building blocks                                                     |
+| `src/lib/search`, `src/lib/sources` | The city search and the outside services                                     |
+| `src/lib/extract`                   | Reading websites with the AI model, quote checks                             |
+| `src/lib/pick`                      | The rules that choose and order the list, practices                          |
+| `src/lib/playbook`                  | The script, the doubts and answers, the call sheet                           |
+| `src/lib/learning`                  | Simulated calls, transcripts, analysis, suggestions, script versions         |
+| `src/lib/background`                | What the job runner does: sending due work, the sweeper, the three functions |
+| `src/lib/checks`                    | The eleven checks                                                            |
+| `src/lib/analytics`                 | The fixed list of usage events                                               |
+| `supabase/migrations`               | The schema and the database functions                                        |
+| `supabase/tests`, `tests`           | Database tests and application tests                                         |
+| `scripts`                           | Search, pick, checks and CI helpers                                          |
+| `docs/ci.md`                        | The CI gate and what is not done                                             |

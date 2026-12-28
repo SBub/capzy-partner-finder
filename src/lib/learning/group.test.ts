@@ -20,34 +20,21 @@ describe("a call of 'Simulate the list' that still has a stage to do", () => {
     ended_at: null as string | null,
   };
   const ended = { ...call, result: "joined", ended_at: "2026-03-04T10:00:00Z" };
-  const transcript = (status: "received" | "analysed" | "failed", attempts = 1) => ({
-    status,
-    attempts,
+
+  it("is one without a transcript or without a result", () => {
+    expect(unfinished(call, false)).toBe(true);
+    expect(unfinished(call, true)).toBe(true);
+    expect(unfinished(ended, false)).toBe(true);
   });
 
-  it("is one without a transcript, without a result, or with a transcript still waiting", () => {
-    expect(unfinished(call, undefined)).toBe(true);
-    expect(unfinished(call, transcript("analysed"))).toBe(true);
-    expect(unfinished(ended, transcript("received"))).toBe(true);
-  });
-
-  it("is not one that is done", () => {
-    expect(unfinished(ended, transcript("analysed"))).toBe(false);
-  });
-
-  it("is one whose analysis failed, until it was tried the allowed number of times", () => {
-    expect(unfinished(ended, transcript("failed", LEARNING_SETTINGS.analysisMaxAttempts - 1))).toBe(
-      true,
-    );
-    expect(unfinished(ended, transcript("failed", LEARNING_SETTINGS.analysisMaxAttempts))).toBe(
-      false,
-    );
+  it("is not one that has both: its analysis is the background worker's", () => {
+    expect(unfinished(ended, true)).toBe(false);
   });
 
   it("is never a call a person started, a call that is not simulated, or one closed without a result", () => {
-    expect(unfinished({ ...call, auto_run: false }, undefined)).toBe(false);
-    expect(unfinished({ ...call, is_simulated: false }, undefined)).toBe(false);
-    expect(unfinished({ ...call, result: "not_recorded" }, undefined)).toBe(false);
+    expect(unfinished({ ...call, auto_run: false }, false)).toBe(false);
+    expect(unfinished({ ...call, is_simulated: false }, false)).toBe(false);
+    expect(unfinished({ ...call, result: "not_recorded" }, false)).toBe(false);
   });
 });
 
@@ -67,38 +54,45 @@ const call = (id: string, firm: number, over: Record<string, unknown> = {}) => (
 });
 
 function seed(): FakeDb {
-  return fakeDb({
-    firm_group: [{ id: "g1" }],
-    group_member: [
-      member(3),
-      member(1),
-      member(2),
-      member(4),
-      member(5),
-      { group_id: "another-group", firm_id: "firm-9", position: 1 },
-    ],
-    sales_call: [
-      call("c1", 1),
-      call("c2", 2, { script_version: 2, ended_at: null, result: null }),
-      call("c3", 3, { is_simulated: false, auto_run: false }),
-      call("c4", 4, { script_version: 2 }),
-      call("c9", 9),
-    ],
-    call_transcript: [
-      { call_id: "c1", status: "analysed", attempts: 1 },
-      { call_id: "c2", status: "received", attempts: 0 },
-      { call_id: "c4", status: "failed", attempts: 3 },
-      { call_id: "c3", status: "analysed", attempts: 1 },
-    ],
-    script_version: [
-      { version: 1, line: "main" },
-      { version: 2, line: "main" },
-    ],
-    script_proposal: [
-      { id: "p1", status: "open", script_version: 2 },
-      { id: "p2", status: "rejected", script_version: 2 },
-    ],
-  });
+  return fakeDb(
+    {
+      suggestion_check: [
+        { id: "s1", script_version: 1, done_at: "2026-03-04T11:00:00Z" },
+        { id: "s2", script_version: 2, done_at: null },
+      ],
+      firm_group: [{ id: "g1" }],
+      group_member: [
+        member(3),
+        member(1),
+        member(2),
+        member(4),
+        member(5),
+        { group_id: "another-group", firm_id: "firm-9", position: 1 },
+      ],
+      sales_call: [
+        call("c1", 1),
+        call("c2", 2, { script_version: 2, ended_at: null, result: null }),
+        call("c3", 3, { is_simulated: false, auto_run: false }),
+        call("c4", 4, { script_version: 2 }),
+        call("c9", 9),
+      ],
+      call_transcript: [
+        { call_id: "c1", status: "analysed", attempts: 1 },
+        { call_id: "c2", status: "received", attempts: 0 },
+        { call_id: "c4", status: "failed", attempts: 3 },
+        { call_id: "c3", status: "analysed", attempts: 1 },
+      ],
+      script_version: [
+        { version: 1, line: "main" },
+        { version: 2, line: "main" },
+      ],
+      script_proposal: [
+        { id: "p1", status: "open", script_version: 2 },
+        { id: "p2", status: "rejected", script_version: 2 },
+      ],
+    },
+    { latest_script_version: () => 2 },
+  );
 }
 
 describe("where the simulation of one list stands", () => {
@@ -111,11 +105,24 @@ describe("where the simulation of one list stands", () => {
       withResult: 2,
       analysed: 1,
       analysisFailed: 1,
+      analysing: 1,
+      suggestionCheckWaiting: true,
       notStarted: 1,
       realCalls: 1,
       scriptVersions: [1, 2],
       openProposals: 1,
       runInProgress: null,
+    });
+  });
+
+  it("counts a failed analysis as still waiting while it has attempts left, and only an open check of the newest version", async () => {
+    database = seed();
+    database.tables.call_transcript[2].attempts = LEARNING_SETTINGS.analysisMaxAttempts - 1;
+    database.tables.suggestion_check[1].done_at = "2026-03-04T11:00:00Z";
+    database.tables.suggestion_check[0].done_at = null;
+    expect(await simulationProgress("g1")).toMatchObject({
+      analysing: 2,
+      suggestionCheckWaiting: false,
     });
   });
 
@@ -125,14 +132,17 @@ describe("where the simulation of one list stands", () => {
   });
 
   it("is all zeros for a list nobody simulated", async () => {
-    database = fakeDb({
-      firm_group: [{ id: "g1" }],
-      group_member: [member(1), member(2)],
-      sales_call: [],
-      call_transcript: [],
-      script_version: [],
-      script_proposal: [],
-    });
+    database = fakeDb(
+      {
+        firm_group: [{ id: "g1" }],
+        group_member: [member(1), member(2)],
+        sales_call: [],
+        call_transcript: [],
+        script_version: [],
+        script_proposal: [],
+      },
+      { latest_script_version: () => 1 },
+    );
     expect(await simulationProgress("g1")).toEqual({
       total: 2,
       simulated: 0,
@@ -140,6 +150,8 @@ describe("where the simulation of one list stands", () => {
       withResult: 0,
       analysed: 0,
       analysisFailed: 0,
+      analysing: 0,
+      suggestionCheckWaiting: false,
       notStarted: 2,
       realCalls: 0,
       scriptVersions: [],
@@ -251,7 +263,7 @@ describe("one run per list", () => {
       { ...LEASE, latest_script_version: () => 1 },
     );
     expect(await simulateGroup("g1", lead)).toMatchObject({ ok: true, done: true });
-    expect(database.rpcCalls.at(-1)).toEqual({
+    expect(database.rpcCalls).toContainEqual({
       name: "release_simulation_run",
       args: { p_group_id: "g1", p_actor: lead.name },
     });
@@ -332,6 +344,7 @@ describe("simulate the list, one request", () => {
       "claim_simulation_run",
       "latest_script_version",
       "release_simulation_run",
+      "latest_script_version",
     ]);
   });
 

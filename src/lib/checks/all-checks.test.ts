@@ -88,22 +88,27 @@ const groupOf = (...firmIds: string[]): GroupView => ({
 });
 
 type Tables = Record<string, Record<string, unknown>[]>;
+const NOTHING_WAITS = { waiting: 0, oldest_seconds: null, oldest_kind: null, set_aside: 0 };
 async function run(
   tables: Tables,
   deps: { root?: string; fetchImpl?: FetchLike; companiesHouseKey?: string | null } = {},
+  backgroundWork: Record<string, unknown> = NOTHING_WAITS,
 ) {
-  database = fakeDb({
-    fact: [],
-    firm: [],
-    page_snapshot: [],
-    search_run: [],
-    pool_member: [],
-    firm_office: [],
-    group_member: [],
-    do_not_contact: [],
-    firm_status: [],
-    ...tables,
-  });
+  database = fakeDb(
+    {
+      fact: [],
+      firm: [],
+      page_snapshot: [],
+      search_run: [],
+      pool_member: [],
+      firm_office: [],
+      group_member: [],
+      do_not_contact: [],
+      firm_status: [],
+      ...tables,
+    },
+    { background_work_age: () => backgroundWork },
+  );
   const results = await runChecksWith("zz-test-place", {
     root: deps.root ?? CLEAN_REPO(),
     fetchImpl: deps.fetchImpl ?? noNetwork,
@@ -118,7 +123,7 @@ beforeEach(() => {
 });
 
 describe("running the checks", () => {
-  it("gives ten results in a fixed order, each with a title, a status and the time it ran", async () => {
+  it("gives eleven results in a fixed order, each with a title, a status and the time it ran", async () => {
     database = fakeDb({});
     const results = await runChecksWith("zz-test-place", {
       root: CLEAN_REPO(),
@@ -136,6 +141,7 @@ describe("running the checks", () => {
       "no_double_contact",
       "simulated_call_label",
       "transcript_once",
+      "background_work_waiting",
     ]);
     for (const r of results) {
       expect(r.title.length).toBeGreaterThan(10);
@@ -175,7 +181,7 @@ describe("running the checks", () => {
       detail: "This check could not finish: TEST database is away",
     });
     expect(results.find((r) => r.id === "no_phone_or_email")!.status).toBe("pass");
-    expect(results).toHaveLength(10);
+    expect(results).toHaveLength(11);
   });
 });
 
@@ -657,4 +663,39 @@ describe("no firm is in two lists, and no do-not-contact firm can be called", ()
       });
     },
   );
+});
+
+describe("no background work has been waiting for too long", () => {
+  const check = async (work: Record<string, unknown>) =>
+    (await run({}, {}, { ...NOTHING_WAITS, ...work }))("background_work_waiting");
+
+  it("passes when nothing is waiting, also for a city without a list", async () => {
+    group = null;
+    expect(await check({})).toMatchObject({ status: "pass", detail: "Nothing is waiting." });
+  });
+
+  it.each([
+    [240, "pass", "4 minutes"],
+    [300, "pass", "5 minutes"],
+    [301, "fail", "5 minutes"],
+    [3600, "fail", "60 minutes"],
+  ])("with the oldest item waiting %i seconds it is: %s", async (oldest_seconds, status, age) => {
+    expect(await check({ waiting: 2, oldest_seconds, oldest_kind: "analyse" })).toMatchObject({
+      status,
+      detail: `The oldest item, the analysis of a transcript, has waited ${age}; 2 waiting in all.`,
+    });
+  });
+
+  it("names what waits, and the analyses that were set aside, whether it passes or fails", async () => {
+    expect((await check({ set_aside: 2 })).detail).toContain("2 analyses were set aside");
+    const late = await check({
+      waiting: 1,
+      oldest_seconds: 900,
+      oldest_kind: "suggest",
+      set_aside: 1,
+    });
+    expect(late.status).toBe("fail");
+    expect(late.detail).toContain("a check for suggestions");
+    expect(late.detail).toContain("1 analysis was set aside after 3 failed attempts");
+  });
 });

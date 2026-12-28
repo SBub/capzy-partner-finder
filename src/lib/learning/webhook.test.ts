@@ -104,11 +104,13 @@ describe("the signature of a transcript delivery", () => {
 describe("a transcript delivery, from the raw body to the answer", () => {
   let received: Record<string, unknown>[];
   let answer: unknown;
+  let notified: string[];
+  const notify = async (callId: string) => void notified.push(callId);
 
   const deliver = (body: unknown, signedWith = SECRET) => {
     const rawBody = typeof body === "string" ? body : JSON.stringify(body);
     const { timestamp, signature } = signWebhook(rawBody, signedWith, nowSeconds);
-    return handleTranscriptWebhook({ rawBody, timestamp, signature, now: NOW });
+    return handleTranscriptWebhook({ rawBody, timestamp, signature, now: NOW }, notify);
   };
   const valid = (over: Record<string, unknown> = {}) => ({
     event_id: "evt-1",
@@ -121,6 +123,7 @@ describe("a transcript delivery, from the raw body to the answer", () => {
 
   beforeEach(() => {
     received = [];
+    notified = [];
     answer = { status: "stored" };
     database = fakeDb({}, { receive_transcript: (args) => (received.push(args), answer) });
     vi.stubEnv("WEBHOOK_SECRET", SECRET);
@@ -144,6 +147,16 @@ describe("a transcript delivery, from the raw body to the answer", () => {
         p_meta: { persona: "TEST persona", simulated: true },
       },
     ]);
+    expect(notified).toEqual([CALL_ID]);
+  });
+
+  it("answers the same content under another event id as a duplicate, and wakes nobody", async () => {
+    answer = { status: "duplicate", first_outcome: "stored", reason: "same_content" };
+    expect(await deliver(valid({ event_id: "evt-2" }))).toMatchObject({
+      httpStatus: 200,
+      body: { ok: true, status: "duplicate", reason: "same_content" },
+    });
+    expect(notified).toEqual([]);
   });
 
   it("answers a second delivery of the same event as a duplicate, and a refused one with its reason, both with 200", async () => {

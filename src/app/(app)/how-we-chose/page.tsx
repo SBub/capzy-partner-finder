@@ -122,7 +122,7 @@ export default function HowWeChosePage() {
           How we check this list
         </h2>
         <p className="mt-2 text-sm">
-          Ten checks back the promises on this page: nothing invented, nobody contacted, no city
+          Eleven checks back the promises on this page: nothing invented, nobody contacted, no city
           written into the code. They are for whoever looks after the tool, not for the calls.
         </p>
         <p className="mt-3">

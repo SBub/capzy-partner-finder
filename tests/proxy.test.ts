@@ -70,7 +70,7 @@ describe("the gate: nobody without the password", () => {
   });
 });
 
-describe("the gate: the transcript webhook is the one open address", () => {
+describe("the gate: the transcript webhook and the job runner's address are the only open ones", () => {
   it("lets a POST to exactly that path through without a cookie", () => {
     expect(outcome(proxy(request("/api/webhooks/transcript", { method: "POST" })))).toBe("through");
   });
@@ -84,6 +84,18 @@ describe("the gate: the transcript webhook is the one open address", () => {
     );
     expect(outcome(proxy(request("/api/webhooks", { method: "POST" })))).toBe("refused 401");
     expect(outcome(proxy(request("/api/webhooks/other", { method: "POST" })))).toBe("refused 401");
+  });
+
+  it("lets the three methods of the job runner through on exactly its path", () => {
+    for (const method of ["GET", "POST", "PUT"])
+      expect(outcome(proxy(request("/api/inngest", { method }))), method).toBe("through");
+  });
+
+  it("keeps the job runner's other methods and every longer or nearby path closed", () => {
+    for (const method of ["DELETE", "PATCH", "HEAD", "OPTIONS"])
+      expect(outcome(proxy(request("/api/inngest", { method }))), method).toBe("refused 401");
+    for (const path of ["/api/inngest/", "/api/inngest/extra", "/api/inngest2", "/api", "/inngest"])
+      expect(outcome(proxy(request(path, { method: "POST" }))), path).not.toBe("through");
   });
 });
 
