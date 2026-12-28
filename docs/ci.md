@@ -26,6 +26,8 @@ Release note: a real "do not contact" record (the permanent one) is written only
 
 Release note: the login limit reads the client address from the header named by `LOGIN_ADDRESS_HEADER` (default `x-vercel-forwarded-for`, which Vercel sets and a client cannot overwrite), then `x-real-ip`. Behind another platform, set the header that platform writes.
 
+Release note: the Firms page and the picking of a list read a city's firms through the database function `list_pool` (migration `20261228249600_list_pool_in_one_read.sql`). It must be in production before the new code serves traffic. Until then "Number needed" stays hidden and a new list cannot be picked; the saved list still shows.
+
 Release note: transcripts are analysed by a job runner (Inngest) that calls the app at `/api/inngest`. It needs two secrets in Vercel, for production only: `INNGEST_EVENT_KEY` (the app sends events) and `INNGEST_SIGNING_KEY` (the app checks that a call comes from the runner). Never set `INNGEST_DEV` there; production ignores it. The order for the first release:
 
 1. Create the app in the runner's dashboard, and compare its limits with what the sweeper alone uses: one run every 2 minutes, 720 a day, before any analysis.
