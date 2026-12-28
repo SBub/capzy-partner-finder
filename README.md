@@ -20,14 +20,14 @@ contact nobody, everything shown must be true, and it must work for another city
 
 The brief left these open, so I assumed them. The rest of the system follows from them.
 
-| Assumption                                                                                | What it led to                                                                                                                       |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| The sales team works by phone, a few people at the same time.                             | A firm is in the 20 only if there is a number to call. Two people can never hold the same firm.                                      |
-| A good partner is a practice with many small-business clients in the sectors Capzy funds. | Firms are ranked by an estimate of such clients, taken from the companies registered at the firm's address.                          |
-| The team calls a practice, not a legal company.                                           | Companies at one address with a shared director are one practice: one call, one status.                                              |
-| "Everything is true" means every fact can be traced.                                      | Each fact has a source, each quote is checked against the saved page, and what is unknown is shown as unknown and asked on the call. |
-| "Don't contact anyone" covers the tool itself.                                            | The tool cannot phone or email. Every call in the prototype is simulated.                                                            |
-| The first calls teach what to say on the next ones.                                       | Calls are analysed, repeated doubts become script suggestions, and a sales lead approves each change.                                |
+| Assumption                                                                                | What it led to                                                                                                                                |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| The sales team works by phone, a few people at the same time.                             | A firm is in the 20 only if there is a number to call. Two people can never hold the same firm.                                               |
+| A good partner is a practice with many small-business clients in the sectors Capzy funds. | Firms are ranked by an estimate of such clients, taken from the companies registered at the firm's address.                                   |
+| The team calls a practice, not a legal company.                                           | Companies at one address with a shared director are one practice: one call, one status.                                                       |
+| "Everything is true" means every fact can be traced.                                      | Each fact has a source, each quote is checked against the saved page, and what is unknown is shown as unknown and asked on the call.          |
+| "Don't contact anyone" covers the tool itself.                                            | The tool cannot phone or email. Every call in the prototype is simulated.                                                                     |
+| The first calls teach what to say on the next ones.                                       | Calls are analysed, repeated doubts become script suggestions, and a sales lead approves each change and promotes the approved ones together. |
 
 ## What it does
 
@@ -53,15 +53,17 @@ The brief left these open, so I assumed them. The rest of the system follows fro
 7. **Learns from calls.** A transcript arrives on a signed webhook. An AI model lists the
    doubts the accountant raised, each with an exact quote that code verifies. When the same
    doubt repeats and the script does not answer it, one suggestion goes to the sales lead, who
-   approves or rejects it. Approval creates the next script version.
+   approves or rejects it. Approving changes nothing in use, and can be withdrawn until it is
+   promoted. Promoting puts all approved suggestions into one new script version. It needs every
+   suggestion approved or rejected: one that appears or is withdrawn in the meantime blocks it.
 
 ### What is real and what is simulated
 
-| Real                                                                                              | Simulated                                                                           |
-| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| The firms, their facts, sources and quotes                                                        | The call itself: nobody is phoned                                                   |
-| The rules, the list, the statuses and the call rules                                              | The accountant in the conversation: a made-up character, never a real person's name |
-| The webhook, the AI analysis, the quote checks, the suggestion, the approval, the script versions | The improvement seen in version 2, which follows a stated rule of the simulator     |
+| Real                                                                                                             | Simulated                                                                           |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| The firms, their facts, sources and quotes                                                                       | The call itself: nobody is phoned                                                   |
+| The rules, the list, the statuses and the call rules                                                             | The accountant in the conversation: a made-up character, never a real person's name |
+| The webhook, the AI analysis, the quote checks, the suggestion, the approval, the promotion, the script versions | The improvement seen in version 2, which follows a stated rule of the simulator     |
 
 The simulation proves the pipeline, not the insight. Real insight needs real calls.
 
@@ -87,19 +89,19 @@ An independent audit of these guarantees, with one database test per guarantee, 
 
 ## Product decisions
 
-| Decision                                | Choice                                                                                                                                                                                            | Trade-off                                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| What makes a firm a good partner        | Many active companies at its address in Capzy's sectors, a sole accountant or a small team, and not a lender or broker itself.                                                                    | Firms that do not register clients at their own address have no estimate and come later.        |
-| Score or rules                          | Rules, printed in the app, versioned. No score.                                                                                                                                                   | A score would look more precise than the data is. With real results the rules can become one.   |
-| Missing information                     | Not a reason to leave a firm out. What we could not find becomes a "Find out" step in the script.                                                                                                 | Some calls start with less to say.                                                              |
-| Missing phone number                    | The one exception: no number, no place in the 20. The firm goes to "Number needed".                                                                                                               | A strong firm can sit outside the list until a person finds its number.                         |
-| Larger firms                            | Kept and labelled, with a note to ask for the advisory partner. From list rules version 4 the place itself is saved as "larger firm"; the database refuses a list that saves one as a small team. | They take team places that could go to small teams.                                             |
-| Nearby towns                            | Kept: the city box is widened by 8 km.                                                                                                                                                            | Some firms belong to a neighbouring city too. A firm found from two cities is still one record. |
-| A firm that helps clients raise finance | Stays in, tagged, and the opening line uses it. Only lenders and brokers are left out.                                                                                                            | This is the AI's weakest judgment; the tag and quote are shown so a person can overrule it.     |
-| The unit of contact                     | The practice, not the legal company. Website and phone belong to the practice.                                                                                                                    | A wrong "same practice" would hide a firm; the rule needs a shared address and a shared person. |
-| What a salesperson sees                 | The Call tab shows only what is scanned during a call. Proof is one click away in Prep.                                                                                                           | Sources are not in view by default.                                                             |
-| Learning                                | The AI suggests, a sales lead decides, one change per script version.                                                                                                                             | Slower than automatic changes, but every change has an owner and a reason.                      |
-| Sites that refuse automated readers     | Not read. Shown as "likely website, not read" for a person to open.                                                                                                                               | Fewer firms have website facts than a person with a browser could collect.                      |
+| Decision                                | Choice                                                                                                                                                                                            | Trade-off                                                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What makes a firm a good partner        | Many active companies at its address in Capzy's sectors, a sole accountant or a small team, and not a lender or broker itself.                                                                    | Firms that do not register clients at their own address have no estimate and come later.                                                                  |
+| Score or rules                          | Rules, printed in the app, versioned. No score.                                                                                                                                                   | A score would look more precise than the data is. With real results the rules can become one.                                                             |
+| Missing information                     | Not a reason to leave a firm out. What we could not find becomes a "Find out" step in the script.                                                                                                 | Some calls start with less to say.                                                                                                                        |
+| Missing phone number                    | The one exception: no number, no place in the 20. The firm goes to "Number needed".                                                                                                               | A strong firm can sit outside the list until a person finds its number.                                                                                   |
+| Larger firms                            | Kept and labelled, with a note to ask for the advisory partner. From list rules version 4 the place itself is saved as "larger firm"; the database refuses a list that saves one as a small team. | They take team places that could go to small teams.                                                                                                       |
+| Nearby towns                            | Kept: the city box is widened by 8 km.                                                                                                                                                            | Some firms belong to a neighbouring city too. A firm found from two cities is still one record.                                                           |
+| A firm that helps clients raise finance | Stays in, tagged, and the opening line uses it. Only lenders and brokers are left out.                                                                                                            | This is the AI's weakest judgment; the tag and quote are shown so a person can overrule it.                                                               |
+| The unit of contact                     | The practice, not the legal company. Website and phone belong to the practice.                                                                                                                    | A wrong "same practice" would hide a firm; the rule needs a shared address and a shared person.                                                           |
+| What a salesperson sees                 | The Call tab shows only what is scanned during a call. Proof is one click away in Prep.                                                                                                           | Sources are not in view by default.                                                                                                                       |
+| Learning                                | The AI suggests, a sales lead approves each change, and once every suggestion is decided promotes the approved ones together as one script version.                                               | Slower than automatic changes, but every change has an owner and a reason. The comparison of two versions shows the effect of the set, not of one change. |
+| Sites that refuse automated readers     | Not read. Shown as "likely website, not read" for a person to open.                                                                                                                               | Fewer firms have website facts than a person with a browser could collect.                                                                                |
 
 ## Product metrics
 
@@ -121,6 +123,30 @@ ready to use, and the 20 firms of one list show a direction, not proof.
 | Suggestion approved, changed or rejected | Is the AI useful to the sales lead?                            | Proposal decisions                                                | Built                        | A rejected suggestion becomes an eval case.                                |
 | How the tool is used                     | Do people trust the order, open sources, copy the script?      | PostHog, fixed event list                                         | Built                        | Product changes. Never used for business results.                          |
 | "Something is wrong" reports             | How good is our data?                                          | Database and one event                                            | Built                        | Fix the matching or the reading.                                           |
+
+### What PostHog measures
+
+PostHog answers one question: how is the tool used? It receives a fixed list of 15 events and
+nothing else. A property that is not on the allow list is dropped before sending.
+
+| Question                                                  | Events                                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Do people get to a list, and for which city?              | `city_searched`, `list_shown` (the city is sent as a code, never as typed text) |
+| Do they trust the order, or jump around?                  | `firm_opened`, with the firm's place in the list                                |
+| Do they look at sources and likely doubts before calling? | `source_link_opened`, `doubt_opened`                                            |
+| Do they use what the page prepares?                       | `phone_copied`, `script_copied`                                                 |
+| How many calls are started and finished?                  | `call_started`, `result_saved` (the result label and script version, no notes)  |
+| Are results left unsaved?                                 | `notes_missing_shown`                                                           |
+| How good is our data?                                     | `firm_reported_wrong`, with one of four fixed labels; `checks_run`              |
+| Is the AI useful to the sales lead?                       | `suggestion_opened`, `suggestion_decided` (approved, changed or rejected)       |
+| Is the simulation used?                                   | `list_simulated`                                                                |
+
+Analytics is switched off when the app runs on a developer's machine, so testing never mixes
+with real use.
+
+PostHog does not measure business results. Joined firms, results per script version and doubts
+are counted from the database, because an analytics event can be lost or blocked and a database
+row cannot.
 
 Analytics rules: only our own ids, labels and numbers are sent. Never a name, phone number,
 note, quote or transcript. Autocapture and session recording are off. Simulated, test and
@@ -175,7 +201,7 @@ constraints in one place.
 | The AI invents a quote                                  | Every quote must be an exact piece of the saved text, or the answer is dropped                        | `src/lib/extract`, `src/lib/learning` |
 | A page or transcript contains instructions for the AI   | The text is passed as data, the questions are fixed, the model has no tools, the output is validated  | same                                  |
 | A transcript arrives twice, late, or for the wrong call | Signature check, each event id once, attached only to a call that agreed to recording                 | webhook route                         |
-| Two approvals at once                                   | Compare and set on the suggestion's status: one new version                                           | `src/lib/learning`                    |
+| Two promotions at once                                  | Under one lock: base version, undecided suggestions, approved wordings are checked; one new version   | `promote_approved`                    |
 | An outside service is down                              | Pages read saved data; the search retries later and says what is missing                              | pages, `search_run`                   |
 | "Do not contact" must survive everything                | A separate table with no link to the firm row, never changed or deleted                               | `do_not_contact`                      |
 
@@ -211,6 +237,9 @@ a category gets worse. A suggestion the sales lead rejects becomes a new case.
 
 ## Trade-offs and known limits
 
+- **Responsive design is not ready.** The screens are built for a desktop browser, at least
+  1100 pixels wide. On a phone or a narrow window the tables and the two-column pages are not
+  usable yet.
 - **The client estimate favours firms that register clients at their own address.** Others
   have no estimate. It is an estimate of companies at an address, not a count of clients.
 - **Most firms are confirmed by Companies House alone.** Many firms' sites refuse automated
@@ -246,20 +275,23 @@ a category gets worse. A suggestion the sales lead rejects becomes a new case.
 
 ## Future steps
 
-This is a solid prototype, not a production app. In the order I would do them:
+This is a solid prototype, not a production app. The first three are the next things to improve; the rest follow in the order I would do them:
 
-| Step                                                                       | Why                                                                                                                                                                      |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Evals for the three AI calls                                               | Today the AI's answers are checked by code for honesty, but their quality is not measured.                                                                               |
-| Prompts in a prompt management system (such as Braintrust or PostHog)      | Prompts are versioned, compared and evaluated without a deploy. Goes together with evals.                                                                                |
-| Production gate: end-to-end tests and an automated smoke test after deploy | The development gate exists; nothing yet proves a release works on the live site.                                                                                        |
-| Staging environment                                                        | Migrations and data loads are tried somewhere that is not production.                                                                                                    |
-| Real calls through a telephony and transcript service                      | Every call in the prototype is simulated. A real call needs the webhook adapter for the chosen service, and only a real call writes a permanent "do not contact" record. |
-| Reminders for reserved firms and call-backs                                | Today a reservation simply expires after an hour and a call-back date is only shown on the firm. The reminder goes to the salesperson, inside the tool.                  |
-| Script version history with preview and switching                          | Every version is already kept in the database; there is no screen to browse or switch them.                                                                              |
-| Live own-brand preview page for the accountant                             | The script promises a page in the accountant's own brand; showing it during the call is a differentiator.                                                                |
-| Background search and monthly refresh of facts                             | A search advances only while a page or the script drives it. Production should schedule it and start the next one when uncalled firms run low.                           |
-| A person decides possible duplicates                                       | Pairs the tool is not sure about are listed, but nobody can yet mark them "same" or "different".                                                                         |
+| Step                                                                       | Why                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Responsive design                                                          | The screens are built for a desktop browser, at least 1100 pixels wide. On a phone or a narrow window the tables and the two-column pages are not usable yet.                                                                                      |
+| Instrumentation: logs, traces and timings                                  | Today a slow search step, a failed AI call or a late background analysis is only visible in the hosting platform's raw logs. Structured logs and traces would show where time and money go, per step and per AI call.                              |
+| An error reporting tool                                                    | Errors are caught and shown to the person, but nobody is told. An error tracker (for example Sentry, or PostHog error tracking, since PostHog is already in the project) would group them, alert, and link each one to the release that caused it. |
+| Evals for the three AI calls                                               | Today the AI's answers are checked by code for honesty, but their quality is not measured.                                                                                                                                                         |
+| Prompts in a prompt management system (such as Braintrust or PostHog)      | Prompts are versioned, compared and evaluated without a deploy. Goes together with evals.                                                                                                                                                          |
+| Production gate: end-to-end tests and an automated smoke test after deploy | The development gate exists; nothing yet proves a release works on the live site.                                                                                                                                                                  |
+| Staging environment                                                        | Migrations and data loads are tried somewhere that is not production.                                                                                                                                                                              |
+| Real calls through a telephony and transcript service                      | Every call in the prototype is simulated. A real call needs the webhook adapter for the chosen service, and only a real call writes a permanent "do not contact" record.                                                                           |
+| Reminders for reserved firms and call-backs                                | Today a reservation simply expires after an hour and a call-back date is only shown on the firm. The reminder goes to the salesperson, inside the tool.                                                                                            |
+| Script version history with preview and switching                          | Every version is already kept in the database; there is no screen to browse or switch them.                                                                                                                                                        |
+| Live own-brand preview page for the accountant                             | The script promises a page in the accountant's own brand; showing it during the call is a differentiator.                                                                                                                                          |
+| Background search and monthly refresh of facts                             | A search advances only while a page or the script drives it. Production should schedule it and start the next one when uncalled firms run low.                                                                                                     |
+| A person decides possible duplicates                                       | Pairs the tool is not sure about are listed, but nobody can yet mark them "same" or "different".                                                                                                                                                   |
 
 ## How to run it
 

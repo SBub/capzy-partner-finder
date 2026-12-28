@@ -2,16 +2,30 @@
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { AppLink as Link } from "@/components/AppLink";
-import { approveProposalAction, rejectProposalAction } from "@/lib/actions/learning";
+import {
+  approveProposalAction,
+  promoteApprovedAction,
+  rejectProposalAction,
+  withdrawApprovalAction,
+} from "@/lib/actions/learning";
 import { track } from "@/lib/analytics/client";
 import type { Doubt } from "@/lib/contracts";
 import type { ProposalView } from "@/lib/learning/proposals";
+import { undecidedText } from "@/lib/learning/settings";
 import { Button } from "./Button";
 import { safeUrl } from "./Facts";
 import { displayActor } from "@/lib/auth/actor-name";
 import { Filled, ScriptPanel } from "./Script";
 import { NO_FILL, type Step } from "./script-text";
-import { countLine, distinctLines } from "./suggestion-lines";
+import {
+  approvedMessage,
+  countLine,
+  decidedLine,
+  distinctLines,
+  promotedMessage,
+  rejectedMessage,
+  withdrawnMessage,
+} from "./suggestion-lines";
 import { card, errorBox, h2, input, label, link, okBox, textarea } from "./ui";
 
 /** The number that ties a card to its place in the script below. */
@@ -28,7 +42,8 @@ function Marker({ value, place = false }: { value: number; place?: boolean }) {
 
 /**
  * One decision, complete in itself: the doubt, where in the script, the words to add (always editable), and
- * Approve or Reject. The quotes behind it open in place.
+ * Approve or Reject. Approving is a decision on this one suggestion: the script in use stays as it is until the
+ * approved suggestions are promoted. The quotes behind it open in place.
  */
 function Decision({
   number,
@@ -78,9 +93,7 @@ function Decision({
     start(async () => {
       const result = await approveProposalAction(proposal.id, changed ? lines.join("\n") : null);
       if (!result.ok) return setError(result.message);
-      onDecided(
-        `Version ${result.version} is in use from the next call.${result.created ? "" : ` ${displayActor(result.approvedBy)} approved this a moment ago.`}`,
-      );
+      onDecided(approvedMessage(proposal.doubt, result));
     });
   }
 
@@ -91,7 +104,7 @@ function Decision({
       if (!result.ok) return setError(result.message);
       onDecided(
         result.rejected
-          ? "Suggestion rejected. The script did not change."
+          ? rejectedMessage(proposal.doubt)
           : `${displayActor(result.rejectedBy)} rejected this a moment ago. The script did not change.`,
       );
     });
@@ -107,7 +120,9 @@ function Decision({
           <h3 className="text-[15px] leading-snug font-semibold text-ink">
             &ldquo;{proposal.doubt}&rdquo;
           </h3>
-          <p className="text-[13px] text-ink-soft">{countLine(proposal.countsText)}</p>
+          <p className="text-[13px] text-ink-soft">
+            {countLine(proposal.countsText, proposal.raisedInVersion, proposal.scriptVersion)}
+          </p>
         </div>
       </div>
 
@@ -261,16 +276,209 @@ function Decision({
   );
 }
 
+const whereOf = (proposal: ProposalView) =>
+  proposal.action === "add_step"
+    ? `New step "${proposal.step.title}"`
+    : `Step "${proposal.step.title}"`;
+
+/** The final wording of an approved suggestion, one sentence per line. */
+function Wording({ lines }: { lines: string[] }) {
+  return (
+    <div className="mt-1 space-y-1">
+      {lines.map((line, index) => (
+        <p
+          key={index}
+          className="border-l-[3px] border-amber-400 px-3 py-0.5 text-[13px] leading-snug text-ink"
+        >
+          <Filled text={line} fill={NO_FILL} />
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** One approved suggestion that is not in the script yet. It can be taken back until it is promoted. */
+function Waiting({
+  proposal,
+  onWithdrawn,
+}: {
+  proposal: ProposalView;
+  onWithdrawn: (message: string, failed: boolean) => void;
+}) {
+  const [pending, start] = useTransition();
+
+  function withdraw() {
+    start(async () => {
+      const result = await withdrawApprovalAction(proposal.id);
+      onWithdrawn(result.ok ? withdrawnMessage(proposal.doubt) : result.message, !result.ok);
+    });
+  }
+
+  return (
+    <li className={`${card} space-y-2`}>
+      <h3 className="text-[15px] leading-snug font-semibold text-ink">
+        &ldquo;{proposal.doubt}&rdquo;
+      </h3>
+      <div>
+        <p className="text-xs font-semibold text-ink-soft">{whereOf(proposal)}</p>
+        <Wording lines={proposal.addedLines} />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-ink-soft first-letter:uppercase">{decidedLine(proposal)}</p>
+        <Button
+          disabled={pending}
+          aria-label={`Withdraw the approval of "${proposal.doubt}"`}
+          onClick={withdraw}
+        >
+          {pending ? "Saving" : "Withdraw"}
+        </Button>
+      </div>
+    </li>
+  );
+}
+
 /**
- * The Script page of a sales lead. First what there is to decide, each suggestion a card that needs nothing else
- * to be understood. Below, the script in use as reference: a number marks where each suggestion would go.
- * Nothing on the page moves by itself.
+ * The one button that changes the script: it puts every approved suggestion into one new version. The dialog
+ * shows first what is added and where. What is sent is what is shown, and the database compares it with what waits.
+ * While a suggestion is undecided the button is off and the line beside it says how many are left; the database
+ * refuses too.
+ */
+function Promote({
+  version,
+  waiting,
+  openCount,
+  onDone,
+}: {
+  /** The version in use, which the new one is built on. */
+  version: number;
+  waiting: ProposalView[];
+  openCount: number;
+  onDone: (message: string, failed: boolean) => void;
+}) {
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const next = version + 1;
+  const blocked = openCount > 0 || waiting.length === 0;
+
+  // Script order already; suggestions for one step stand under one heading.
+  const steps: { id: string; where: string; lines: string[] }[] = [];
+  for (const proposal of waiting) {
+    const last = steps.at(-1);
+    if (last && proposal.action === "add_line" && last.id === proposal.step.id)
+      last.lines.push(...proposal.addedLines);
+    else
+      steps.push({
+        id: proposal.step.id,
+        where: whereOf(proposal),
+        lines: [...proposal.addedLines],
+      });
+  }
+
+  function promote() {
+    setError(null);
+    start(async () => {
+      try {
+        const result = await promoteApprovedAction({
+          baseVersion: version,
+          suggestions: waiting.map((proposal) => ({ id: proposal.id, lines: proposal.addedLines })),
+        });
+        // Nothing the lead can do in the dialog helps when the list or the script is a different one now.
+        const outdated =
+          !result.ok &&
+          ["approvals_changed", "script_changed", "suggestions_undecided"].includes(result.error);
+        if (!result.ok && !outdated) return setError(result.message);
+        dialog.current?.close();
+        onDone(result.ok ? promotedMessage(result) : result.message, !result.ok);
+      } catch {
+        dialog.current?.close();
+        onDone(
+          "No answer came back, so it is not known whether the version was made. Look at the version in use before you promote again.",
+          true,
+        );
+      }
+    });
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button
+          variant="primary"
+          size="md"
+          disabled={blocked}
+          aria-haspopup="dialog"
+          aria-describedby={openCount > 0 ? `${id}-undecided` : undefined}
+          onClick={() => {
+            setError(null);
+            dialog.current?.showModal();
+          }}
+        >
+          Promote to version {next}
+        </Button>
+        {openCount > 0 ? (
+          <p id={`${id}-undecided`} className="text-sm text-ink-soft">
+            {undecidedText(openCount)}
+          </p>
+        ) : null}
+      </div>
+      <dialog
+        ref={dialog}
+        aria-labelledby={`${id}-title`}
+        className="m-auto w-[min(92vw,34rem)] rounded-card border border-line bg-surface p-5 text-sm text-ink shadow-card backdrop:bg-black/40"
+      >
+        <h2
+          id={`${id}-title`}
+          className="font-display text-[17px] font-extrabold tracking-[-0.02em]"
+        >
+          Promote to version {next}?
+        </h2>
+        <p className="mt-2 font-semibold">This adds:</p>
+        <ol className="mt-1 space-y-2">
+          {steps.map((step, index) => (
+            <li key={`${step.id}-${index}`}>
+              <p className="text-xs font-semibold text-ink-soft">{step.where}</p>
+              <Wording lines={step.lines} />
+            </li>
+          ))}
+        </ol>
+        <p className="mt-3">
+          Calls started after this use version {next}. Calls already started keep theirs.
+        </p>
+        {error ? (
+          <p role="alert" className={`${errorBox} mt-3`}>
+            {error}
+          </p>
+        ) : null}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button size="md" disabled={pending} onClick={() => dialog.current?.close()}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="md" disabled={pending || blocked} onClick={promote}>
+            {pending ? "Saving" : `Promote to version ${next}`}
+          </Button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+/** The card that was pressed is gone after an action, so the focus goes to what happened. Runs once per message. */
+const focusOnMount = (element: HTMLElement | null) => element?.focus();
+
+/**
+ * The Script page of a sales lead, in the order the work goes: what there is to decide, each suggestion a card that
+ * needs nothing else to be understood; what is approved and waits; the one button that promotes all of it to a new
+ * version; what was decided before. Beside it, the script in use as reference: a number marks where each open
+ * suggestion would go. Nothing on the page moves by itself.
  */
 export function ScriptReview({
   steps,
   doubts,
   version,
   open,
+  waiting,
   decided,
   minCalls,
 }: {
@@ -279,13 +487,21 @@ export function ScriptReview({
   version: number;
   /** Open suggestions, most raised first. */
   open: ProposalView[];
-  /** Decided suggestions, newest first, each with its line already worded. */
+  /** Approved suggestions that are not in a version yet, in script order. */
+  waiting: ProposalView[];
+  /** Rejected, promoted and closed suggestions, newest first, each with its line already worded. */
   decided: { id: string; doubt: string; line: string }[];
   /** How many calls must raise a doubt before a suggestion is made. */
   minCalls: number;
 }) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ id: number; text: string; failed: boolean } | null>(
+    null,
+  );
+  function report(text: string, failed = false) {
+    setMessage((last) => ({ id: (last?.id ?? 0) + 1, text, failed }));
+    router.refresh();
+  }
 
   const stepTitles: Record<string, string> = { find_out: "Find out" };
   for (const step of steps) stepTitles[step.id] = step.title;
@@ -303,15 +519,21 @@ export function ScriptReview({
   return (
     <div className="grid items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
       <div className="space-y-6">
+        {message ? (
+          <p
+            key={message.id}
+            ref={focusOnMount}
+            tabIndex={-1}
+            role={message.failed ? "alert" : "status"}
+            className={`${message.failed ? errorBox : okBox} whitespace-pre-line`}
+          >
+            {message.text}
+          </p>
+        ) : null}
         <section aria-labelledby="to-decide" className="space-y-3">
           <h2 id="to-decide" className={h2}>
             To decide ({open.length})
           </h2>
-          {message ? (
-            <p role="status" className={okBox}>
-              {message}
-            </p>
-          ) : null}
           {open.length === 0 ? (
             <p className="text-sm text-ink-soft">
               Nothing to decide. Suggestions appear here when the same doubt comes up in {minCalls}{" "}
@@ -325,14 +547,31 @@ export function ScriptReview({
                   number={index + 1}
                   proposal={proposal}
                   stepTitles={stepTitles}
-                  onDecided={(text) => {
-                    setMessage(text);
-                    router.refresh();
-                  }}
+                  onDecided={report}
                 />
               ))}
             </ol>
           )}
+        </section>
+
+        <section aria-labelledby="waiting" className="space-y-3">
+          <h2 id="waiting" className={h2}>
+            Approved, waiting to be promoted ({waiting.length})
+          </h2>
+          {waiting.length === 0 ? (
+            <p className="text-sm text-ink-soft">
+              Nothing is waiting.{open.length > 0 ? " Approve a suggestion first." : null}
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {waiting.map((proposal) => (
+                <Waiting key={proposal.id} proposal={proposal} onWithdrawn={report} />
+              ))}
+            </ul>
+          )}
+          {open.length > 0 || waiting.length > 0 ? (
+            <Promote version={version} waiting={waiting} openCount={open.length} onDone={report} />
+          ) : null}
         </section>
 
         {decided.length > 0 ? (

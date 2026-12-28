@@ -31,7 +31,7 @@ export function samePerson(a: string, b: string): boolean {
   return small.every((t) => large.includes(t));
 }
 
-/** The first name, only when the spelling makes it certain; otherwise null and the message keeps "[name]". */
+/** The first name, only when the spelling makes it certain; otherwise null and the script keeps "[name]". */
 export function firstNameOf(name: string): string | null {
   const comma = name.indexOf(",");
   const rest = comma >= 0 ? name.slice(comma + 1) : name;
@@ -250,69 +250,6 @@ export function openingReason(
   return "you look after local small businesses, and I'd like to show you how we could help them find finance";
 }
 
-const BUSY_MONTH = 0; // January: tax returns are due at the end of it.
-
-function monthName(monthIndex: number): string {
-  return new Intl.DateTimeFormat("en-GB", { month: "long", timeZone: "UTC" }).format(
-    new Date(Date.UTC(2001, monthIndex % 12, 15)),
-  );
-}
-
-/** In the busy month we only ask for 15 minutes in the month after it. The month is worked out from today's date. */
-export function timingAsk(now: Date): string {
-  const month =
-    Number(
-      new Intl.DateTimeFormat("en-GB", { month: "numeric", timeZone: "Europe/London" }).format(now),
-    ) - 1;
-  if (month === BUSY_MONTH) {
-    return `I know ${monthName(month)} is busy. Could we speak for 15 minutes in ${monthName(month + 1)}?`;
-  }
-  return "Could we book 15 minutes this week, so I can show you how it would work for your clients?";
-}
-
-/** A short first message to edit and send by hand. Trust and the own-brand page first, commission second. */
-export function firstMessage(input: {
-  askForNames: string[];
-  sectors: SectorId[];
-  now: Date;
-  leading?: SectorId | null;
-  helpsRaiseFinance?: boolean;
-}): string {
-  const first = input.askForNames.length === 1 ? firstNameOf(input.askForNames[0]) : null;
-  const lines = [
-    `Hi ${first ?? "[name]"},`,
-    "",
-    "I'm [your name] from Capzy. We help small businesses find finance.",
-    "",
-    "Your clients trust you. With us they see a page in your own brand, and we do the work behind it.",
-  ];
-  if (input.helpsRaiseFinance) {
-    lines.push(
-      "",
-      "I saw on your website that you help clients raise finance. That is exactly what we do day to day.",
-    );
-  } else if (input.sectors.length > 0) {
-    lines.push(
-      "",
-      `I saw on your website that you work with ${sectorWords(input.sectors)} businesses.`,
-    );
-  } else if (input.leading) {
-    lines.push(
-      "",
-      `Many of the businesses registered at your office address ${SECTOR_PHRASE[input.leading]}. Those are the kind of businesses we help find finance.`,
-    );
-  }
-  lines.push(
-    "",
-    "It's free to join, and you earn a share of our commission when a client gets funded.",
-    "",
-    timingAsk(input.now),
-    "",
-    "[your name]",
-  );
-  return lines.join("\n");
-}
-
 /** The question of step 5, taken from the script version in use. */
 export function goodQuestion(script: ScriptContent): string {
   const step =
@@ -491,12 +428,11 @@ export function assembleScript(
   return { version: input.version ?? null, steps };
 }
 
-/** The whole call sheet from saved rows. Pure: same rows and same date give the same sheet. */
+/** The whole call sheet from saved rows. Pure: same rows give the same sheet. */
 export function buildCallSheet(
   firm: SheetFirm,
   facts: Map<string, FactRow>,
   script: ScriptContent,
-  now: Date,
   scriptVersion?: number,
 ): CallSheetWithScript {
   const who = askFor(firm, facts);
@@ -508,13 +444,6 @@ export function buildCallSheet(
     firmId: firm.id,
     ...who,
     openingReason: openingReason(sectors, leading, finance),
-    firstMessage: firstMessage({
-      askForNames: who.askFor.map((a) => a.name),
-      sectors,
-      now,
-      leading,
-      helpsRaiseFinance: finance,
-    }),
     goodQuestion: goodQuestion(script),
     professionalBody: professionalBody(facts),
     sectorsOnWebsite: sectors,

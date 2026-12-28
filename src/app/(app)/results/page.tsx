@@ -17,6 +17,7 @@ import { card, h1, h2, link, muted } from "@/components/ui";
 import { requireActor } from "@/lib/auth/server";
 import {
   SIMULATOR_RULE_TEXT,
+  VERSION_SET_TEXT,
   openProposals,
   versionComparison,
   type VersionComparison,
@@ -199,7 +200,10 @@ function Charts({
             <h2 id="by-script" className={h2}>
               Which script works
             </h2>
-            <InfoTip about="how simulated calls end" text={SIMULATOR_RULE_TEXT} />
+            <InfoTip
+              about="how to read this comparison"
+              text={`${VERSION_SET_TEXT} ${SIMULATOR_RULE_TEXT}`}
+            />
           </div>
           {legend}
         </div>

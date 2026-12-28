@@ -44,9 +44,16 @@ vi.mock("@/lib/learning/group", () => ({
 vi.mock("@/lib/learning/proposals", () => ({
   approveProposal: reach("approveProposal", {
     ok: true,
-    created: false,
-    version: 2,
+    approved: false,
     approvedBy: "TEST Lead #d4e5f6",
+  }),
+  withdrawApproval: reach("withdrawApproval", { ok: true, withdrawn: true }),
+  promoteApproved: reach("promoteApproved", {
+    ok: true,
+    version: 2,
+    created: true,
+    promotedBy: "TEST Lead #d4e5f6",
+    added: [],
   }),
   rejectProposal: reach("rejectProposal", {
     ok: true,
@@ -82,6 +89,7 @@ const salesperson: Actor = {
   displayName: "TEST Person",
   role: "salesperson",
 };
+const SHOWN = { baseVersion: 1, suggestions: [{ id: ID, lines: ["Made-up wording."] }] };
 const form = (fields: Record<string, string>) => {
   const data = new FormData();
   for (const [key, value] of Object.entries(fields)) data.set(key, value);
@@ -99,6 +107,8 @@ describe("what only a sales lead may do", () => {
     ["simulate a list", () => learning.simulateGroupStepAction(ID)],
     ["reset the simulation", () => learning.resetSimulationAction(ID)],
     ["approve a suggestion", () => learning.approveProposalAction(ID, "Made-up wording.")],
+    ["withdraw an approval", () => learning.withdrawApprovalAction(ID)],
+    ["promote the approved suggestions", () => learning.promoteApprovedAction(SHOWN)],
     ["reject a suggestion", () => learning.rejectProposalAction(ID, "Made-up reason")],
   ];
 
@@ -166,6 +176,10 @@ describe("what is checked before the work starts", () => {
       ok: false,
       error: "proposal_not_found",
     });
+    expect(await learning.withdrawApprovalAction("not-an-id")).toMatchObject({
+      ok: false,
+      error: "proposal_not_found",
+    });
     expect(await learning.rejectProposalAction("not-an-id", "Made-up reason")).toMatchObject({
       ok: false,
       error: "proposal_not_found",
@@ -176,6 +190,28 @@ describe("what is checked before the work starts", () => {
     });
     expect(await learning.callLearningAction("not-an-id")).toBeNull();
     expect(await learning.retryAnalysisAction("not-an-id")).toBeNull();
+    expect(reached).toEqual([]);
+  });
+
+  it("refuses a promotion whose list is not what the page sends, without reaching the database", async () => {
+    actor = lead;
+    const [one] = SHOWN.suggestions;
+    for (const bad of [
+      null,
+      {},
+      { ...SHOWN, baseVersion: 1.5 },
+      { ...SHOWN, baseVersion: "1" },
+      { ...SHOWN, suggestions: [] },
+      { ...SHOWN, suggestions: Array.from({ length: 51 }, () => one) },
+      { ...SHOWN, suggestions: [{ ...one, id: "not-an-id" }] },
+      { ...SHOWN, suggestions: [{ ...one, lines: [] }] },
+      { ...SHOWN, suggestions: [{ ...one, lines: ["  "] }] },
+      { ...SHOWN, suggestions: [{ ...one, lines: [7] }] },
+    ])
+      expect(
+        await learning.promoteApprovedAction(bad as typeof SHOWN),
+        JSON.stringify(bad)?.slice(0, 120),
+      ).toMatchObject({ ok: false, error: "approvals_changed" });
     expect(reached).toEqual([]);
   });
 

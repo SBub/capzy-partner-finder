@@ -50,6 +50,14 @@ export const SALESPERSON = "Salesperson";
 export const NOTE_SPEAKER = "Note";
 export const SIMULATOR_SOURCE = "simulator";
 
+/** Why nothing can be promoted yet: on the Script page beside Promote, and when the database refuses. Pure. */
+export const undecidedText = (count: number): string =>
+  `Decide the ${count} remaining ${count === 1 ? "suggestion" : "suggestions"} to promote.`;
+
+/** For the Results page: what a comparison of two versions can and cannot tell. */
+export const VERSION_SET_TEXT =
+  "A version can contain several changes, promoted together. The comparison shows the effect of the whole set, not of one change.";
+
 /** For the screens: the simulator's rule in plain words. */
 export const SIMULATOR_RULE_TEXT =
   `Simulated calls follow a rule we wrote: when the script already answers a doubt, the made-up accountant accepts the answer in ${LEARNING_SETTINGS.acceptWhenAnswered.accept} of ${LEARNING_SETTINGS.acceptWhenAnswered.outOf} calls, and such a call ends one step better. ` +

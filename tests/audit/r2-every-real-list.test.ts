@@ -107,13 +107,17 @@ describe.skipIf(!HAS_PSQL)("every real list keeps the rules of a list", () => {
         );
       });
 
+      /**
+       * A simulated call may end with "do not contact". Nobody was spoken to, so that status is only a
+       * label, which a reset removes; it is not counted here. A real one, and the permanent record, are.
+       */
       test("no member is flagged as a lender or broker, and none is 'do not contact' (by status or by the permanent record)", () => {
         clean(
           check(
             "FLAG",
             `select m.n, m.firm_id from members m
           where exists (select 1 from live x where x.firm_id = m.firm_id and x.key = 'web.is_lender_or_broker' and x.status = 'found' and x.value = 'true'::jsonb)
-             or exists (select 1 from firm_status s where s.firm_id = m.firm_id and s.status = 'do_not_contact')
+             or exists (select 1 from firm_status s where s.firm_id = m.firm_id and s.status = 'do_not_contact' and not s.status_is_simulated)
              or exists (select 1 from firm f where f.id = m.firm_id and is_do_not_contact(f.company_number, f.google_place_id, f.website_domain))`,
           ),
         );

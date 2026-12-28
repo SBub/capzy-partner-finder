@@ -47,7 +47,7 @@ export function resetSummary(result: Extract<ResetResult, { ok: true }>): string
   return (
     `Removed: ${parts.join(", ")}. ${result.firmsRestored === 1 ? "1 firm is" : `${result.firmsRestored} firms are`} back to the earlier status.` +
     (result.keptVersions.length > 0
-      ? ` Script version ${result.keptVersions.join(", ")} is kept: other calls use it.`
+      ? ` Script version ${result.keptVersions.join(", ")} is kept: other calls or suggestions use it.`
       : "")
   );
 }

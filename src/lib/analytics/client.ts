@@ -1,26 +1,27 @@
 "use client";
 import posthog from "posthog-js";
-import { cleanProps, isAllowedEvent, type AnalyticsEvent, type AnalyticsEvents } from "./events";
+import {
+  analyticsKey,
+  cleanProps,
+  isAllowedEvent,
+  type AnalyticsEvent,
+  type AnalyticsEvents,
+} from "./events";
 
 let state: "off" | "ready" | "waiting" = "waiting";
-let warned = false;
 
 function anonymousId(): string | null {
   const match = document.cookie.match(/(?:^|;\s*)pf_aid=([0-9a-fA-F-]{36})/);
   return match ? match[1] : null;
 }
 
-/** Starts PostHog once, only when a key is set and the anonymous id cookie exists. Otherwise does nothing. */
+/** Starts PostHog once, only when a key is set, the app is not running on a developer's machine, and the anonymous id cookie exists. Otherwise does nothing. */
 export function initAnalytics(): boolean {
   if (state === "ready") return true;
   if (state === "off" || typeof window === "undefined") return false;
-  const key = process.env.NEXT_PUBLIC_POSTHOG_KEY;
+  const key = analyticsKey();
   if (!key) {
     state = "off";
-    if (process.env.NODE_ENV === "development" && !warned) {
-      warned = true;
-      console.warn("NEXT_PUBLIC_POSTHOG_KEY is not set: product analytics is switched off.");
-    }
     return false;
   }
   const id = anonymousId();

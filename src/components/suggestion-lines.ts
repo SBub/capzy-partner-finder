@@ -84,25 +84,66 @@ export function distinctLines(lines: string[], already: string[] = []): string[]
   return kept;
 }
 
-/** The live count from the back end, without the word every count on this prototype would carry. */
-export function countLine(countsText: string): string {
-  return countsText.replace(/\bsimulated calls?\b/, (found) => found.replace("simulated ", ""));
+/**
+ * The live count from the back end, without the word every count on this prototype would carry. A
+ * suggestion carried to a newer version says on which version its calls were made.
+ */
+export function countLine(countsText: string, raisedInVersion?: number, version?: number): string {
+  const count = countsText.replace(/\bsimulated calls?\b/, (found) =>
+    found.replace("simulated ", ""),
+  );
+  return raisedInVersion === version ? count : `${count} on version ${raisedInVersion}`;
 }
 
-/** One line for a decided suggestion: approved or rejected, by whom, when, and the version that came of it. */
+/** One line for a suggestion that is not open: what was decided, by whom, when, and the version that came of it. */
 export function decidedLine(
   proposal: Pick<ProposalView, "status" | "decision" | "scriptVersion">,
 ): string {
-  const who = proposal.decision?.by ? ` by ${displayActor(proposal.decision.by)}` : "";
-  const when = proposal.decision?.at ? `, ${formatDay(proposal.decision.at)}` : "";
-  if (proposal.status === "approved") {
-    const version = proposal.decision?.resultVersion
-      ? `, now version ${proposal.decision.resultVersion}`
-      : "";
-    return `${proposal.decision?.edited ? "approved with changed wording" : "approved"}${who}${when}${version}`;
+  const { decision } = proposal;
+  const who = decision?.by ? ` by ${displayActor(decision.by)}` : "";
+  const when = decision?.at ? `, ${formatDay(decision.at)}` : "";
+  if (proposal.status === "approved" || proposal.status === "promoted") {
+    const version =
+      proposal.status === "promoted" ? `, promoted in version ${decision?.resultVersion}` : "";
+    return `${decision?.edited ? "approved with changed wording" : "approved"}${who}${when}${version}`;
   }
   if (proposal.status === "rejected")
-    return `rejected${who}${when}${proposal.decision?.reason ? `. Reason: ${proposal.decision.reason}` : ""}`;
-  // Approving one suggestion makes the next version; the others raised on the old version close with it.
-  return `closed by version ${proposal.decision?.resultVersion ?? proposal.scriptVersion + 1}`;
+    return `rejected${who}${when}${decision?.reason ? `. Reason: ${decision.reason}` : ""}`;
+  // Closed without a decision: the new version already answers the doubt, or it replaced the script
+  // the suggestion was made for.
+  if (decision?.reason?.includes("already answers this doubt")) return `closed. ${decision.reason}`;
+  return `closed by version ${decision?.resultVersion ?? proposal.scriptVersion + 1}`;
+}
+
+// ---- what the page says after an action --------------------------------------------------------------
+
+export function approvedMessage(
+  doubt: string,
+  result: { approved: boolean; approvedBy: string },
+): string {
+  return result.approved
+    ? `Approved: "${doubt}". It waits to be promoted. The script in use did not change.`
+    : `${displayActor(result.approvedBy)} approved this a moment ago, with the wording shown below.`;
+}
+
+export const withdrawnMessage = (doubt: string): string =>
+  `Approval withdrawn: "${doubt}" is back under "To decide".`;
+
+export const rejectedMessage = (doubt: string): string =>
+  `Rejected: "${doubt}". The script did not change.`;
+
+/** The first line says which version is in use; then one line per sentence that was added. */
+export function promotedMessage(result: {
+  version: number;
+  created: boolean;
+  promotedBy: string;
+  added: { stepTitle: string; lines: string[] }[];
+}): string {
+  const first = `${result.created ? "" : `${displayActor(result.promotedBy)} promoted these a moment ago. `}Version ${result.version} is in use from the next call. Added:`;
+  return [
+    first,
+    ...result.added.flatMap(({ stepTitle, lines }) =>
+      lines.map((line) => `${stepTitle}: "${line}"`),
+    ),
+  ].join("\n");
 }

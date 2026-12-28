@@ -90,8 +90,6 @@ export type CallSheet = {
   askForNote: string;
   /** The true reason for the call, built only from saved facts. */
   openingReason: string;
-  /** A first message the salesperson can edit. Built from a template and saved facts. Never sent by the app. */
-  firstMessage: string;
   goodQuestion: string;
   professionalBody: { name: string | null; note: string; sourceUrl?: string };
   sectorsOnWebsite: SectorId[];

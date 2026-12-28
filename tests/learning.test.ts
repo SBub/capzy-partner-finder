@@ -16,13 +16,16 @@ import type { LearningDeps } from "@/lib/learning/llm";
 import { PERSONAS, pickPersona, planFor } from "@/lib/learning/personas";
 import {
   approveProposal,
+  approvedProposals,
   draftProblem,
   getProposal,
   latestScriptVersion,
   openProposals,
   openProposalsCount,
+  promoteApproved,
   refreshProposals,
   rejectProposal,
+  withdrawApproval,
 } from "@/lib/learning/proposals";
 import { getCallLearning, versionComparison } from "@/lib/learning/queries";
 import { SIMULATED_ACCOUNTANT, SIMULATED_NOTICE, TEMPLATE_NOTICE } from "@/lib/learning/settings";
@@ -154,6 +157,42 @@ async function analysedCall(
   expect(done.analysed).toBe(1);
   return { firmId: firm.id, callId };
 }
+
+const BROKER = "We already use a broker we know.";
+const COST = "What does it cost me to join?";
+/** One open suggestion per given doubt, each from three analysed calls. Returns the calls by doubt. */
+const DOUBTS = {
+  commission_allowed: { says: COMMISSION, phrase: "allowed to take commission" },
+  other_broker: { says: BROKER, phrase: "broker we know" },
+  cost: { says: COST, phrase: "cost me to join" },
+} as const;
+async function raise(line: { name: string; base: number }, types: (keyof typeof DOUBTS)[]) {
+  for (const type of types)
+    for (let i = 0; i < 3; i++)
+      await analysedCall(
+        line.base,
+        {
+          line: line.name,
+          models: { analyse: analyst([{ phrase: DOUBTS[type].phrase, type }]) },
+        },
+        DOUBTS[type].says,
+      );
+  const open = await openProposals({ line: line.name });
+  expect(open.map((p) => p.doubtType).sort()).toEqual([...types].sort());
+  return Object.fromEntries(open.map((p) => [p.doubtType, p])) as Record<
+    (typeof types)[number],
+    (typeof open)[number]
+  >;
+}
+
+/** What the Script page sends when Promote is pressed: everything that waits on the line, as it is shown. */
+async function shownOn(line: { name: string }) {
+  const baseVersion = await latestScriptVersion(line.name);
+  const waiting = await approvedProposals({ line: line.name });
+  return { baseVersion, suggestions: waiting.map((p) => ({ id: p.id, lines: p.addedLines })) };
+}
+const promoteAll = async (line: { name: string }, lead = LEAD) =>
+  promoteApproved(lead, await shownOn(line));
 
 /** A made-up list. The list rules version is the starting one, seeded before the run (tests/setup/seed-before-run.ts). */
 async function makeGroup(firmIds: string[]): Promise<string> {
@@ -762,63 +801,124 @@ describe("the suggestion for the sales lead", () => {
     expect(await versionsOf(line.name)).toEqual([line.base]);
   });
 
-  it("two leads approve at the same moment: one version 2, version 1 untouched; a salesperson is refused", async () => {
+  it("two leads approve the same suggestion at the same moment: one decision, no new version, the other stays open; a salesperson is refused everywhere", async () => {
     const line = await makeLine();
-    const deps: LearningDeps = { line: line.name, models: { analyse: COMMISSION_ANALYST } };
-    const calls = [
-      await analysedCall(line.base, deps),
-      await analysedCall(line.base, deps),
-      await analysedCall(line.base, deps),
-    ];
-    // A second open suggestion on the same version, to see what happens to it.
-    const brokerDeps: LearningDeps = {
-      line: line.name,
-      models: { analyse: analyst([{ phrase: "broker we know", type: "other_broker" }]) },
-    };
-    for (let i = 0; i < 3; i++)
-      await analysedCall(line.base, brokerDeps, "We already use a broker we know.");
-    const open = await openProposals({ line: line.name });
-    expect(open.map((p) => p.doubtType).sort()).toEqual(["commission_allowed", "other_broker"]);
-    const p = open.find((x) => x.doubtType === "commission_allowed")!;
+    const raised = await raise(line, ["commission_allowed", "other_broker"]);
+    const p = raised.commission_allowed;
 
-    const refused = await approveProposal(p.id, SALESPERSON);
-    expect(refused).toMatchObject({ ok: false, error: "sales_lead_only" });
-    expect(await rejectProposal(p.id, SALESPERSON, "TEST")).toMatchObject({
-      ok: false,
-      error: "sales_lead_only",
-    });
+    const shown = { baseVersion: line.base, suggestions: [{ id: p.id, lines: ["x"] }] };
+    for (const refused of [
+      await approveProposal(p.id, SALESPERSON),
+      await rejectProposal(p.id, SALESPERSON, "TEST"),
+      await withdrawApproval(p.id, SALESPERSON),
+      await promoteApproved(SALESPERSON, shown),
+    ])
+      expect(refused).toMatchObject({ ok: false, error: "sales_lead_only" });
     // The database refuses too, whatever the app says.
-    const direct = await db().rpc("approve_proposal", {
-      p_id: p.id,
-      p_actor: "TEST Person A",
-      p_role: "salesperson",
-      p_content: {},
-      p_final_lines: ["x"],
-      p_edited: false,
-      p_summary: "x",
-      p_change: {},
-    });
-    expect(direct.error?.message).toContain("sales_lead_only");
-    expect(await versionsOf(line.name)).toEqual([line.base]);
+    const who = { p_actor: "TEST Person A", p_role: "salesperson" };
+    for (const [name, args] of [
+      ["approve_suggestion", { p_id: p.id, p_final_lines: ["x"], p_edited: false }],
+      ["reject_proposal", { p_id: p.id, p_reason: "x" }],
+      ["withdraw_approval", { p_id: p.id }],
+      [
+        "promote_approved",
+        { p_base: line.base, p_content: {}, p_changes: [{ proposal_id: p.id }], p_summary: "x" },
+      ],
+    ] as const)
+      expect((await db().rpc(name, { ...who, ...args })).error?.message, name).toContain(
+        "sales_lead_only",
+      );
 
-    const before = must(
-      await db().from("script_version").select("*").eq("version", line.base).single(),
-    );
     const [a, b] = await Promise.all([
       approveProposal(p.id, LEAD, "Please follow your professional body on that."),
       approveProposal(p.id, SECOND_LEAD),
     ]);
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
-    expect(a.version).toBe(line.base + 1);
-    expect(b.version).toBe(line.base + 1);
-    expect([a.created, b.created].sort()).toEqual([false, true]);
+    expect([a.approved, b.approved].sort()).toEqual([false, true]);
     expect(a.approvedBy).toBe(b.approvedBy);
+    // The wording is that of the lead whose decision stands.
+    const [waiting] = await approvedProposals({ line: line.name });
+    expect(waiting).toMatchObject({
+      id: p.id,
+      status: "approved",
+      decision: { by: a.approvedBy, resultVersion: null, edited: a.approved },
+    });
+    expect(waiting.addedLines).toEqual(
+      a.approved ? ["Please follow your professional body on that."] : p.addedLines,
+    );
+    expect((await openProposals({ line: line.name })).map((o) => o.id)).toEqual([
+      raised.other_broker.id,
+    ]);
+    expect(await versionsOf(line.name)).toEqual([line.base]);
+  }, 60_000);
+
+  it("promote puts two approved suggestions into one version, in script order; but only once the third is decided; version 1 is untouched", async () => {
+    const line = await makeLine();
+    const deps: LearningDeps = { line: line.name, models: { analyse: COMMISSION_ANALYST } };
+    const raised = await raise(line, ["commission_allowed", "other_broker", "cost"]);
+    // The calls name the step "offer" for every doubt. A second step is needed to see the order.
+    const early = SCRIPT_V1.steps[0];
+    expect(SCRIPT_V1.steps.findIndex((s) => s.id === "offer")).toBeGreaterThan(0);
+    ownerSql(
+      `update public.script_proposal set step_id = '${early.id}' where id = '${raised.other_broker.id}';`,
+    );
+    const before = must(
+      await db().from("script_version").select("*").eq("version", line.base).single(),
+    );
+    const [oldCall] = raised.commission_allowed.evidence;
+
+    expect(
+      await approveProposal(raised.commission_allowed.id, LEAD, "TEST words for the offer."),
+    ).toMatchObject({ ok: true, approved: true });
+    expect(
+      await approveProposal(raised.other_broker.id, SECOND_LEAD, "TEST words for the start."),
+    ).toMatchObject({ ok: true, approved: true });
+    expect(await versionsOf(line.name)).toEqual([line.base]);
+
+    const shown = await shownOn(line);
+    expect(shown.suggestions.map((s) => s.id)).toEqual([
+      raised.other_broker.id,
+      raised.commission_allowed.id,
+    ]);
+    // The third is not decided yet: refused, and nothing is made or moved.
+    expect(await promoteApproved(LEAD, shown)).toEqual({
+      ok: false,
+      error: "suggestions_undecided",
+      message: "Decide the 1 remaining suggestion to promote.",
+    });
+    expect(await versionsOf(line.name)).toEqual([line.base]);
+    expect(await openProposals({ line: line.name })).toMatchObject([
+      { id: raised.cost.id, scriptVersion: line.base, raisedInVersion: line.base },
+    ]);
+    expect(await rejectProposal(raised.cost.id, LEAD, "TEST reason")).toMatchObject({
+      ok: true,
+      rejected: true,
+    });
+
+    const promoted = await promoteApproved(LEAD, shown);
+    const offerStep = SCRIPT_V1.steps.find((s) => s.id === "offer")!;
+    expect(promoted).toEqual({
+      ok: true,
+      version: line.base + 1,
+      created: true,
+      promotedBy: LEAD.name,
+      added: [
+        { stepTitle: early.title, lines: ["TEST words for the start."] },
+        { stepTitle: offerStep.title, lines: ["TEST words for the offer."] },
+      ],
+    });
+    // The same press again, by the other lead: the finished version, not a second one.
+    expect(await promoteApproved(SECOND_LEAD, shown)).toMatchObject({
+      ok: true,
+      version: line.base + 1,
+      created: false,
+      promotedBy: LEAD.name,
+    });
     expect(await versionsOf(line.name)).toEqual([line.base, line.base + 1]);
     expect(
       must(await db().from("script_version").select("*").eq("version", line.base).single()),
     ).toEqual(before);
-    expect((await approveProposal(p.id, LEAD)).ok && (await versionsOf(line.name)).length).toBe(2);
 
     const v2 = must(
       await db()
@@ -828,45 +928,42 @@ describe("the suggestion for the sales lead", () => {
         .single(),
     ) as {
       content: typeof SCRIPT_V1;
-      base_version: number;
-      approved_by: string;
-      approved_at: string;
-      proposal_id: string;
-      change_summary: string;
       change_reason: string;
-      change: { step_id: string; added_lines: string[]; step_before: string[] };
-      based_on_simulated_calls: boolean;
-      line: string;
+      change_summary: string;
+      change: { changes: { proposal_id: string; step_id: string; added_lines: string[] }[] };
     };
     expect(v2).toMatchObject({
       base_version: line.base,
-      proposal_id: p.id,
       line: line.name,
       based_on_simulated_calls: true,
-      approved_by: a.approvedBy,
+      approved_by: LEAD.name,
     });
     expect(v2.change_reason).toContain("3 of");
     expect(v2.change_summary).toContain("Offer");
-    const offer = v2.content.steps.find(
-      (s) => s.id === "offer",
-    )! as (typeof SCRIPT_V1.steps)[number] & { answersDoubts: string[] };
-    const added = v2.change.added_lines;
-    expect(offer.say).toEqual([...SCRIPT_V1.steps.find((s) => s.id === "offer")!.say, ...added]);
-    expect(offer.text).toContain(`"${added[0]}"`);
-    expect(offer.answersDoubts).toEqual(["commission_allowed"]);
+    expect(v2.change.changes.map((c) => [c.proposal_id, c.step_id, c.added_lines])).toEqual([
+      [raised.other_broker.id, early.id, ["TEST words for the start."]],
+      [raised.commission_allowed.id, "offer", ["TEST words for the offer."]],
+    ]);
+    const stepNow = (id: string) =>
+      v2.content.steps.find((s) => s.id === id)! as (typeof SCRIPT_V1.steps)[number] & {
+        answersDoubts: string[];
+      };
+    expect(stepNow("offer").say).toEqual([...offerStep.say, "TEST words for the offer."]);
+    expect(stepNow("offer").answersDoubts).toEqual(["commission_allowed"]);
+    expect(stepNow(early.id).say).toEqual([...early.say, "TEST words for the start."]);
+    expect(stepNow(early.id).answersDoubts).toEqual(["other_broker"]);
     expect(v2.content.steps.map((s) => s.id)).toEqual(SCRIPT_V1.steps.map((s) => s.id));
 
-    const decided = await getProposal(p.id);
-    expect(decided).toMatchObject({
-      status: "approved",
-      decision: { by: a.approvedBy, resultVersion: line.base + 1 },
+    expect(await getProposal(raised.commission_allowed.id)).toMatchObject({
+      status: "promoted",
+      decision: { by: LEAD.name, resultVersion: line.base + 1 },
     });
-    // One change per version: the other open suggestion is closed, and cannot be approved on the old version.
-    const other = await getProposal(open.find((x) => x.doubtType === "other_broker")!.id);
-    expect(other?.status).toBe("superseded");
-    expect(await approveProposal(other!.id, LEAD)).toMatchObject({
-      ok: false,
-      error: "proposal_closed",
+    expect(await approvedProposals({ line: line.name })).toEqual([]);
+    // The rejected one stays on the version it was decided on.
+    expect(await getProposal(raised.cost.id)).toMatchObject({
+      status: "rejected",
+      scriptVersion: line.base,
+      raisedInVersion: line.base,
     });
     expect(await openProposalsCount({ line: line.name })).toBe(0);
 
@@ -888,20 +985,110 @@ describe("the suggestion for the sales lead", () => {
     callIds.push(...newCalls.map((c) => c.id));
     expect(newCalls.map((c) => c.script_version)).toEqual([line.base + 1, line.base + 1]);
     const old = must(
-      await db().from("sales_call").select("script_version").eq("id", calls[0].callId).single(),
+      await db().from("sales_call").select("script_version").eq("id", oldCall.callId).single(),
     ) as { script_version: number };
     expect(old.script_version).toBe(line.base);
     // And the old call's doubts stay counted under its own version.
     const compared = await versionComparison({ line: line.name });
     expect(compared.simulatedOnly).toBe(true);
     expect(compared.versions.map((v) => v.version)).toEqual([line.base, line.base + 1]);
-    expect(compared.versions[0].calls).toEqual({ simulated: 6, real: 0 });
+    expect(compared.versions[0].calls).toEqual({ simulated: 9, real: 0 });
     expect(compared.versions[0].doubts.find((d) => d.type === "commission_allowed")).toMatchObject({
       callsRaised: 3,
       callsNotAnswered: 3,
     });
     expect(compared.versions[1].calls).toEqual({ simulated: 2, real: 0 });
-    expect(compared.versions[1].change?.stepId).toBe("offer");
+    expect(compared.versions[1].changes).toHaveLength(2);
+  }, 60_000);
+
+  it("an approval withdrawn before the promotion blocks it until it is decided again, and is not in the version; a promoted one cannot be withdrawn", async () => {
+    const line = await makeLine();
+    const raised = await raise(line, ["commission_allowed", "other_broker"]);
+    for (const p of Object.values(raised))
+      expect(await approveProposal(p.id, LEAD, `TEST words for ${p.doubtType}.`)).toMatchObject({
+        approved: true,
+      });
+    expect(await withdrawApproval(raised.other_broker.id, SECOND_LEAD)).toEqual({
+      ok: true,
+      withdrawn: true,
+    });
+    expect(await withdrawApproval(raised.other_broker.id, LEAD)).toEqual({
+      ok: true,
+      withdrawn: false,
+    });
+    expect(await getProposal(raised.other_broker.id)).toMatchObject({
+      status: "open",
+      addedLines: raised.other_broker.addedLines,
+      decision: null,
+    });
+    expect(await promoteAll(line)).toMatchObject({
+      ok: false,
+      error: "suggestions_undecided",
+      message: "Decide the 1 remaining suggestion to promote.",
+    });
+    expect(await versionsOf(line.name)).toEqual([line.base]);
+    expect(await rejectProposal(raised.other_broker.id, LEAD, "TEST reason")).toMatchObject({
+      rejected: true,
+    });
+    expect(await promoteAll(line)).toMatchObject({
+      ok: true,
+      version: line.base + 1,
+      added: [{ lines: ["TEST words for commission_allowed."] }],
+    });
+    expect(await getProposal(raised.other_broker.id)).toMatchObject({
+      status: "rejected",
+      scriptVersion: line.base,
+    });
+    expect(await withdrawApproval(raised.commission_allowed.id, LEAD)).toMatchObject({
+      ok: false,
+      error: "already_promoted",
+    });
+    expect(await promoteAll(line)).toMatchObject({ ok: false, error: "nothing_approved" });
+  }, 60_000);
+
+  it("a suggestion that appears while the lead decides blocks the promotion until it is decided", async () => {
+    const line = await makeLine();
+    const { commission_allowed: first } = await raise(line, ["commission_allowed"]);
+    expect((await approveProposal(first.id, LEAD, "TEST first words.")).ok).toBe(true);
+    const early = await shownOn(line);
+    const { cost: second } = await raise(line, ["cost"]);
+    expect(await promoteApproved(LEAD, early)).toEqual({
+      ok: false,
+      error: "suggestions_undecided",
+      message: "Decide the 1 remaining suggestion to promote.",
+    });
+    expect(await versionsOf(line.name)).toEqual([line.base]);
+
+    expect((await approveProposal(second.id, LEAD, "TEST second words.")).ok).toBe(true);
+    expect(await promoteAll(line)).toMatchObject({ ok: true, version: line.base + 1 });
+    for (const { id } of [first, second])
+      expect(await getProposal(id)).toMatchObject({
+        status: "promoted",
+        decision: { resultVersion: line.base + 1 },
+      });
+  }, 60_000);
+
+  it("an approval that is added or reworded after the list was read stops the promotion, and nothing changes", async () => {
+    const line = await makeLine();
+    const raised = await raise(line, ["commission_allowed", "other_broker"]);
+    await approveProposal(raised.commission_allowed.id, LEAD, "TEST first words.");
+    const early = await shownOn(line);
+    await approveProposal(raised.other_broker.id, SECOND_LEAD);
+    expect(await promoteApproved(LEAD, early)).toMatchObject({
+      ok: false,
+      error: "approvals_changed",
+    });
+
+    const both = await shownOn(line);
+    expect(both.suggestions).toHaveLength(2);
+    await withdrawApproval(raised.commission_allowed.id, SECOND_LEAD);
+    await approveProposal(raised.commission_allowed.id, SECOND_LEAD, "TEST other words.");
+    expect(await promoteApproved(LEAD, both)).toMatchObject({
+      ok: false,
+      error: "approvals_changed",
+    });
+    expect(await versionsOf(line.name)).toEqual([line.base]);
+    expect(await approvedProposals({ line: line.name })).toHaveLength(2);
   }, 60_000);
 
   it("a rejected suggestion stays rejected and is not raised again for that version", async () => {
@@ -1073,7 +1260,7 @@ describe("simulate the list, and reset", () => {
       [...simulatedFirms, stopFirm, realFirm, realStopFirm].map((f) => f.id),
     );
 
-    // Simulated calls with the commission doubt, so a suggestion appears and version 2 is approved from it.
+    // Simulated calls with the commission doubt, so a suggestion appears and version 2 is made from it.
     for (const firm of simulatedFirms) {
       const callId = await startCall(firm.id, line.base, { actor: LEAD.name });
       await deliver(callId, talk(COMMISSION));
@@ -1087,8 +1274,8 @@ describe("simulate the list, and reset", () => {
       expect((await processPending({ callId, limit: 1 }, deps)).analysed).toBe(1);
     }
     const [proposal] = await openProposals({ line: line.name });
-    const approved = await approveProposal(proposal.id, LEAD);
-    expect(approved).toMatchObject({ ok: true, version: line.base + 1 });
+    expect(await approveProposal(proposal.id, LEAD)).toMatchObject({ ok: true, approved: true });
+    expect(await promoteAll(line)).toMatchObject({ ok: true, version: line.base + 1 });
 
     const stopCall = await startCall(stopFirm.id, line.base + 1);
     must(
@@ -1240,6 +1427,37 @@ describe("simulate the list, and reset", () => {
       versionsRemoved: [],
     });
     expect((await firmStatus(realStopFirm.id)).status).toBe("do_not_contact");
+  }, 60_000);
+
+  it("reset keeps a version that also holds a suggestion from other calls, with both suggestions in it", async () => {
+    const line = await makeLine();
+    const deps: LearningDeps = { line: line.name, models: { analyse: COMMISSION_ANALYST } };
+    const mine = [];
+    for (let i = 0; i < 3; i++) mine.push(await analysedCall(line.base, deps));
+    const groupId = await makeGroup(mine.map((c) => c.firmId));
+    const brokerDeps: LearningDeps = {
+      line: line.name,
+      models: { analyse: analyst([{ phrase: "broker we know", type: "other_broker" }]) },
+    };
+    for (let i = 0; i < 3; i++) await analysedCall(line.base, brokerDeps, BROKER);
+    const open = await openProposals({ line: line.name });
+    expect(open).toHaveLength(2);
+    for (const p of open) expect((await approveProposal(p.id, LEAD)).ok).toBe(true);
+    expect(await promoteAll(line)).toMatchObject({ ok: true, version: line.base + 1 });
+
+    expect(await resetSimulation(groupId, LEAD)).toMatchObject({
+      ok: true,
+      callsRemoved: 3,
+      proposalsRemoved: 0,
+      versionsRemoved: [],
+      keptVersions: [line.base + 1],
+    });
+    expect(await versionsOf(line.name)).toEqual([line.base, line.base + 1]);
+    for (const p of open)
+      expect(await getProposal(p.id)).toMatchObject({
+        status: "promoted",
+        decision: { resultVersion: line.base + 1 },
+      });
   }, 60_000);
 
   it("a real 'do not contact' cannot be changed, also by a caller who sets the reset switch by hand", async () => {
