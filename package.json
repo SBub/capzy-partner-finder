@@ -18,6 +18,7 @@
     "test:pgtap": "bash scripts/pgtap-scratch.sh",
     "test:purge": "bash scripts/test-purge.sh",
     "typecheck": "tsc --noEmit",
+    "opening-lines": "tsx scripts/opening-lines.ts",
     "ci": "yarn check:em-dash && yarn lint && yarn format:check && yarn typecheck && yarn test:unit"
   },
   "dependencies": {

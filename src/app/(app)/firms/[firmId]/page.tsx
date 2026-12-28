@@ -7,7 +7,7 @@ import { FactSourceCell, PrepRow, PrepTable, safeUrl } from "@/components/Facts"
 import type { Fill } from "@/components/fill";
 import { ScriptPanel } from "@/components/Script";
 import { FirmPageSkeleton } from "@/components/Skeleton";
-import { scriptAsText } from "@/components/script-text";
+import { scriptAsText, withOpeningLine } from "@/components/script-text";
 import { ownBlock, phoneDigits, phonesToShow } from "@/components/firm-call";
 import { InfoTip } from "@/components/InfoTip";
 import { Tabs } from "@/components/Tabs";
@@ -463,6 +463,15 @@ async function Firm({ params }: Props) {
                       version={sheet?.script.version ?? script.version}
                       firmId={firm.id}
                       fill={fill}
+                      opening={
+                        sheet?.openingLine
+                          ? {
+                              ...sheet.openingLine,
+                              firmId: firm.id,
+                              scriptVersion: sheet.script.version ?? script.version,
+                            }
+                          : null
+                      }
                       commission={
                         sheet
                           ? {
@@ -474,7 +483,10 @@ async function Firm({ params }: Props) {
                       }
                     />
                     <CopyScriptButton
-                      text={scriptAsText(steps, fill)}
+                      text={scriptAsText(
+                        withOpeningLine(steps, sheet?.openingLine?.line).steps,
+                        fill,
+                      )}
                       firmId={firm.id}
                       scriptVersion={sheet?.script.version ?? script.version}
                     />
