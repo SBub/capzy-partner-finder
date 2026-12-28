@@ -1,0 +1,101 @@
+# Production database migrations. This is the only place that touches the production database:
+# `migrate` applies pending migrations after `develop` is merged into `main` (main is
+# production), `prod-migration-sync` only reads the migration history on a pull request into main.
+# Never `supabase link`: it needs Management API rights. The secret is given only to the steps that
+# need it. While the secret SUPABASE_DB_URL is not set, both jobs print one notice and pass, so the
+# repository is green before production exists.
+name: Migrations
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # A Vercel Deployment Check can wait for a check with exactly this name. Do not rename the job.
+  migrate:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: prod-migrations
+      cancel-in-progress: false
+    steps:
+      # workflow_dispatch can be started from any branch; only main may migrate production.
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from main."
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Check the secret
+        id: secret
+        env:
+          HAS_SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL != '' }}
+        run: bash scripts/check-prod-secret.sh
+
+      - name: Set up Supabase CLI
+        if: steps.secret.outputs.ready == 'true'
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Mask the parts of the database URL
+        if: steps.secret.outputs.ready == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash scripts/mask-db-url.sh
+
+      # Without --include-all: a migration older than production's last one fails instead of being
+      # applied out of order. With nothing pending this prints "up to date" and succeeds.
+      - name: Apply pending migrations
+        if: steps.secret.outputs.ready == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --yes
+
+  prod-migration-sync:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The pull request merged into main.
+      - uses: actions/checkout@v4
+
+      - name: Check the secret
+        id: secret
+        env:
+          HAS_SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL != '' }}
+        run: bash scripts/check-prod-secret.sh
+
+      # The current main, to tell its migrations from the new ones.
+      - uses: actions/checkout@v4
+        if: steps.secret.outputs.ready == 'true'
+        with:
+          ref: main
+          path: main-tree
+
+      - name: Mask the parts of the database URL
+        if: steps.secret.outputs.ready == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash scripts/mask-db-url.sh
+
+      # Read-only: one SELECT with the runner's own psql. A database that was never migrated has no
+      # history table, which is an empty list, not an error.
+      - name: Read the production migration history
+        if: steps.secret.outputs.ready == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash scripts/read-prod-migrations.sh "$RUNNER_TEMP/prod-migrations.txt"
+
+      - name: Compare production with the repository
+        if: steps.secret.outputs.ready == 'true'
+        run: bash scripts/check-prod-migrations.sh . main-tree "$RUNNER_TEMP/prod-migrations.txt"

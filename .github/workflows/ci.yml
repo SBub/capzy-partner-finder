@@ -1,0 +1,106 @@
+# The development gate. Two jobs, no secrets: `check` needs no database, `db` uses the runner's own
+# local Supabase in Docker, never a hosted project. The same steps run locally: see docs/ci.md.
+name: CI
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      # House rule: no em-dashes in any file.
+      - name: No em-dashes
+        run: yarn check:em-dash
+
+      - name: Lint (ESLint)
+        run: yarn lint
+
+      - name: Format check (Prettier)
+        run: yarn format:check
+
+      - name: Type check
+        run: yarn typecheck
+
+      # The tests that need no database. A request to any host but this machine fails the test
+      # (tests/setup/no-outside-network.ts), so no outside service is ever called.
+      - name: Unit tests
+        run: yarn test:unit
+
+      # Placeholder values, so the build shows it needs no real key. None of them opens anything.
+      - name: Build
+        env:
+          SUPABASE_URL: http://127.0.0.1:54321
+          SUPABASE_SECRET_KEY: placeholder-not-a-key
+          APP_PASSWORD: placeholder-not-a-password
+          SESSION_SECRET: placeholder-session-secret-of-32-chars
+          WEBHOOK_SECRET: placeholder-not-a-secret
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: yarn build
+
+  db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version the project uses locally (`supabase --version`), so the runner starts the same
+      # Postgres image.
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      # Everything below acts on the runner's own local Docker database, never a hosted project.
+      - name: Start local Supabase
+        uses: ./.github/actions/supabase-start
+
+      # RUNNER ONLY. On a developer machine this command deletes the working database.
+      - name: Rebuild the database from migrations
+        run: supabase db reset
+
+      - name: Database tests (pgTAP)
+        run: supabase test db
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      # The runner's own local stack. The values are written to GITHUB_ENV, never echoed.
+      - name: Export the local Supabase env for the integration tests
+        run: bash scripts/ci-export-supabase-env.sh
+
+      # REQUIRE_DATABASE=1: a missing stack or key fails instead of skipping (tests/setup/db.ts).
+      # The outside services are made-up inside the tests; no key for any of them is set here.
+      - name: Integration tests (local stack required)
+        env:
+          REQUIRE_DATABASE: "1"
+        run: yarn test:db

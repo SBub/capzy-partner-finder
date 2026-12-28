@@ -1,0 +1,330 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. One place for the look of the whole tool.
+ * The values marked "capzy.com" were read from the computed styles of Capzy's public pages
+ * (home, partners/apply, industries) on 28 Dec 2026. The others are ours, chosen to sit beside them.
+ * Form fields follow Capzy's own form exactly, including its pale field border.
+ */
+@theme {
+  /* Text */
+  --color-ink: #012c1c; /* capzy.com: body and heading text, rgb(1, 44, 28) */
+  --color-ink-soft: #536359; /* capzy.com: paragraph text, rgb(83, 99, 89) */
+  --color-ink-faint: #5b6a61; /* capzy.com: small print and chip text, rgb(91, 106, 97) */
+
+  /* Surfaces */
+  --color-page: #f7f5f0; /* capzy.com: page background, rgb(247, 245, 240) */
+  --color-surface: #ffffff; /* capzy.com: header, cards, inputs */
+  --color-mint: #eff9e4; /* capzy.com: tinted section and tile background, rgb(239, 249, 228) */
+
+  /* Lines */
+  --color-line-soft: #e3e8e5; /* capzy.com: card border, rgb(227, 232, 229) */
+  --color-line: #dde3e0; /* capzy.com: input and chip border, rgb(221, 227, 224) */
+  --color-line-strong: #d1d8d4; /* capzy.com: checkbox border, rgb(209, 216, 212) */
+
+  /* Form fields: every value read from the form on capzy.com/partners/apply. Fields use --color-line as border. */
+  --color-placeholder: #9aaaa0; /* capzy.com: placeholder and disabled text, rgb(154, 170, 160) */
+  --color-hairline: #ebeeec; /* capzy.com: disabled field and disabled button background */
+  --color-danger: #bc342c; /* capzy.com: border of a field with an error */
+  --color-danger-bg: #fbeae8; /* capzy.com: focus ring of a field with an error */
+
+  /* Brand */
+  --color-lime: #a1f400; /* capzy.com: primary button, rgb(161, 244, 0), always with ink text */
+  --color-leaf: #406c07; /* capzy.com: text links and small headings, rgb(64, 108, 7) */
+  --color-leaf-strong: #2f5205; /* ours: link hover */
+
+  /* Tones for labels and messages */
+  --color-good: #0b5c3d; /* ours, darker than capzy.com "Funded" pill text rgb(16, 122, 81) for small text */
+  --color-good-bg: #e6f7f0; /* capzy.com: "Funded" pill background, rgb(230, 247, 240) */
+  --color-good-line: #9fd9c0;
+  --color-warn: #6f4d0b; /* ours, darker than capzy.com "Matching" pill text rgb(138, 98, 18) */
+  --color-warn-bg: #fdf3e0; /* capzy.com: "Matching" pill background, rgb(253, 243, 224) */
+  --color-warn-line: #e6c06a;
+  --color-bad: #8f1d16; /* ours: Capzy's public pages show no error colour */
+  --color-bad-bg: #fdecea;
+  --color-bad-line: #f0b1ab;
+  --color-info: #164a73; /* ours: Capzy's public pages show no blue; kept so "reserved" differs from "joined" */
+  --color-info-bg: #e8f1f9;
+  --color-info-line: #a9c9e6;
+
+  /* Shape */
+  --radius-field: 11px; /* capzy.com: inputs and textareas */
+  --radius-card: 16px; /* capzy.com: tiles (their large form cards use 22px) */
+  --shadow-card: 0 8px 30px 0 rgb(1 44 28 / 0.08); /* capzy.com: the one raised card */
+  --radius-md: var(
+    --radius-field
+  ); /* so rounded-md and rounded-lg in the pages follow the same corners */
+  --radius-lg: var(--radius-card);
+
+  /*
+   * The pages also use Tailwind's stock palette names. They are pointed at the tokens above,
+   * so a class such as text-stone-600 or bg-amber-50 follows the same look everywhere.
+   */
+  --color-stone-50: #f7f5f0;
+  --color-stone-100: #eef2ef;
+  --color-stone-200: var(--color-line-soft);
+  --color-stone-300: var(--color-line-strong);
+  --color-stone-400: var(--color-line-strong);
+  --color-stone-500: var(--color-ink-faint);
+  --color-stone-600: var(--color-ink-soft);
+  --color-stone-700: #3d5348;
+  --color-stone-800: #173d2d;
+  --color-stone-900: var(--color-ink);
+  --color-stone-950: var(--color-ink);
+  --color-teal-800: var(--color-leaf);
+  --color-teal-900: var(--color-leaf-strong);
+  --color-teal-950: var(--color-leaf-strong);
+  --color-amber-50: var(--color-warn-bg);
+  --color-amber-100: #fbe7bd;
+  --color-amber-300: var(--color-warn-line);
+  --color-amber-500: #c98a0c;
+  --color-amber-900: var(--color-warn);
+  --color-amber-950: #4f3706;
+  --color-emerald-50: var(--color-good-bg);
+  --color-emerald-300: var(--color-good-line);
+  --color-emerald-900: var(--color-good);
+  --color-red-50: var(--color-bad-bg);
+  --color-red-300: var(--color-bad-line);
+  --color-red-400: #d9776f;
+  --color-red-900: var(--color-bad);
+  --color-sky-50: var(--color-info-bg);
+  --color-sky-300: var(--color-info-line);
+  --color-sky-950: var(--color-info);
+}
+
+/*
+ * "desk": a screen wide and tall enough for the app-style pages (firm and call), where the headers stay
+ * in place and only the content below them scrolls. Smaller screens scroll the whole page as usual.
+ */
+@custom-variant desk (@media (min-width: 900px) and (min-height: 600px));
+
+@media (min-width: 900px) and (min-height: 600px) {
+  /* A page marks itself with "fill-page": the window stops scrolling and the page fills the height that is left. */
+  /*
+   * Only a fill-page that is on screen counts. After a move to another screen, the screen that was left stays in the
+   * document, hidden with an inline "display: none" (that is how back and forward keep its state). Without the
+   * ":not(...)" below, a firm page visited earlier would keep every later screen pinned and its footer hidden.
+   */
+  /*
+   * The body is pinned to the window, so nothing (a focus jump, a search in the page) can scroll the fixed
+   * headers away and leave the bottom of a panel out of reach.
+   */
+  body:has(> main > .fill-page:not([style*="display: none"])) {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  body:has(> main > .fill-page:not([style*="display: none"])) > header {
+    flex: none;
+  }
+
+  body:has(> main > .fill-page:not([style*="display: none"])) > main {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    padding-top: 1rem;
+    padding-bottom: 0.75rem;
+    /* Safety net: when the headers leave too little room, the panels keep a least height and this area scrolls. */
+    overflow-y: auto;
+  }
+
+  /* The footer's link is offered in the strip under the menu instead. */
+  body:has(> main > .fill-page:not([style*="display: none"])) .strip-link {
+    display: inline;
+  }
+  /* The footer note would take height from the working area on these pages. */
+  body:has(> main > .fill-page:not([style*="display: none"])) > footer {
+    display: none;
+  }
+}
+
+@theme inline {
+  /* capzy.com uses Sora for headings and buttons and Instrument Sans for text. Both are free Google Fonts. */
+  --font-sans: var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display:
+    var(--font-sora), var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  summary {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--color-lime);
+    color: var(--color-ink);
+  }
+}
+
+/*
+ * Focus, as on capzy.com: buttons and links get a 2px leaf ring with a 2px gap.
+ * Text fields change their border and get a soft 3px ring instead (see "input" in src/components/ui.ts).
+ * These rules sit in the base layer so the field classes can replace them.
+ */
+@layer base {
+  :root {
+    /* Our own drawing: the tick of a checkbox. */
+    --check-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4 5 8.8l4.5-5.3'/%3E%3C/svg%3E");
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-leaf);
+    outline-offset: 2px;
+  }
+
+  /* Checkbox, as on capzy.com: 20px box, 1.5px #d1d8d4 border, 6px corners, leaf fill with a white tick when ticked. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    appearance: none;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    border: 1.5px solid var(--color-line-strong);
+    border-radius: 6px;
+    background: var(--color-surface) center / 12px 12px no-repeat;
+    cursor: pointer;
+    transition:
+      background-color 0.15s,
+      border-color 0.15s;
+  }
+
+  input[type="checkbox"]:checked {
+    border-color: var(--color-leaf);
+    background-color: var(--color-leaf);
+    background-image: var(--check-tick);
+  }
+
+  /* capzy.com has no radio button. Ours is the same box made round, with a leaf dot when chosen. */
+  input[type="radio"] {
+    border-radius: 9999px;
+  }
+
+  input[type="radio"]:checked {
+    border-color: var(--color-leaf);
+    background: radial-gradient(circle, var(--color-leaf) 0 4.5px, var(--color-surface) 5px);
+  }
+
+  input[type="checkbox"]:disabled,
+  input[type="radio"]:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  input[type="checkbox"][aria-invalid="true"],
+  input[type="radio"][aria-invalid="true"] {
+    border-color: var(--color-danger);
+  }
+}
+
+/*
+ * Loading states. A skeleton block is a quiet tint of the page with a slow light band moving across it.
+ * The top bar shows that a click was taken while the next screen is on its way.
+ * With "reduce motion" both stand still.
+ */
+.skeleton {
+  border-radius: 6px;
+  background-color: var(--color-hairline);
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    rgb(255 255 255 / 0.75) 50%,
+    transparent 70%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+.nav-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  height: 3px;
+  width: 100%;
+  transform-origin: left;
+  background-color: var(--color-lime);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nav-bar.is-pending {
+  opacity: 1;
+  animation: nav-bar-grow 8s cubic-bezier(0.1, 0.7, 0.1, 1) forwards;
+}
+
+@keyframes nav-bar-grow {
+  from {
+    transform: scaleX(0.08);
+  }
+  to {
+    transform: scaleX(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+    background-image: none;
+  }
+  .nav-bar.is-pending {
+    animation: none;
+    transform: scaleX(0.6);
+  }
+}
+
+/* A line of a conversation that has just arrived: the lines come in one after another. */
+@keyframes line-arrives {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.line-arrives {
+  animation: line-arrives 0.3s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .line-arrives {
+    animation: none;
+  }
+}
+
+/* "How we chose" in the strip under the menu: shown only on the pages that fill the window (see fill-page above). */
+.strip-link {
+  display: none;
+}

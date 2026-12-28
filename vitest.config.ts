@@ -50,8 +50,9 @@ export default defineConfig({
           name: "db",
           include: DB_TESTS,
           setupFiles: ["tests/setup/no-outside-network.ts", "tests/setup/db.ts"],
-          // After the run, the made-up rows are removed by the database owner (see the file).
-          globalSetup: ["tests/setup/purge-after-run.ts"],
+          // Before the run, the starting script and list rules are seeded, as the app does on first
+          // use. After the run, the made-up rows are removed by the database owner (see the files).
+          globalSetup: ["tests/setup/seed-before-run.ts", "tests/setup/purge-after-run.ts"],
         },
       },
     ],
