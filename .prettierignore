@@ -12,3 +12,8 @@ supabase/migrations
 supabase/.temp
 supabase/.branches
 AGENTS.md
+adws
+agents
+trees
+.claude
+.playwright-mcp

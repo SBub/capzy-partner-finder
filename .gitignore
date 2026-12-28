@@ -14,3 +14,15 @@ supabase/.branches
 !.yarn/releases
 .pnp.*
 .vitest
+
+# The issue workflow tooling is linked in from its own checkout and never committed here.
+# `adws` and `.claude` are links (no trailing slash: inside a worktree `.claude` is a link, which a
+# `dir/` rule would miss). `agents/` and `trees/` are what a run writes, `.ports.env` is written
+# into each worktree, `.playwright-mcp/` is the review browser's own output.
+# `.adw/project.md` is NOT ignored on purpose: every worktree needs it.
+adws
+agents/
+trees/
+.claude
+.ports.env
+.playwright-mcp/

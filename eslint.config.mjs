@@ -15,6 +15,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Worktrees and run logs of the issue workflow (gitignored): whole copies of this repository.
+    "trees/**",
+    "agents/**",
   ]),
 ]);
 
