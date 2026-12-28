@@ -149,7 +149,7 @@ export async function simulateConversation(
   ) as SheetFirm | null;
   if (!firm) return refuse("call_not_found");
   const facts = (await loadCurrentFacts([call.firm_id])).get(call.firm_id) ?? new Map();
-  const sheet = buildCallSheet(firm, facts, script, new Date(call.started_at), call.script_version);
+  const sheet = buildCallSheet(firm, facts, script, call.script_version);
 
   const beats = buildBeats(sheet.script.steps, plan);
   // The model gets the persona's manner and the script lines with their gaps open. Nothing about the firm leaves the app here.

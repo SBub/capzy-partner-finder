@@ -2,9 +2,9 @@ import { AppLink as Link } from "@/components/AppLink";
 import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { CallForm, ReportWrong } from "@/components/CallForms";
-import { CopyPhoneButton, CopyScriptButton, FirstMessage } from "@/components/CopyButton";
+import { CopyPhoneButton, CopyScriptButton } from "@/components/CopyButton";
 import { FactSourceCell, PrepRow, PrepTable, safeUrl } from "@/components/Facts";
-import { fillPlaceholders, openGaps, piecesToText, type Fill } from "@/components/fill";
+import type { Fill } from "@/components/fill";
 import { ScriptPanel } from "@/components/Script";
 import { FirmPageSkeleton } from "@/components/Skeleton";
 import { scriptAsText } from "@/components/script-text";
@@ -146,13 +146,12 @@ async function Firm({ params }: Props) {
     const href = safeUrl(person.sourceUrl);
     return href ? [{ ...person, href }] : [];
   });
-  // The gaps of the script and of the follow-up message, filled with what we know.
+  // The gaps of the script, filled with what we know.
   const fill: Fill = {
     theirName: askFor[0] ? firstNameOf(askFor[0].name) : null,
     myName: actor.displayName,
     reason: sheet?.openingReason ?? null,
   };
-  const message = sheet ? fillPlaceholders(sheet.firstMessage, fill) : [];
   const searchUrl = phoneSearchUrl(firm.name, data.places[0]);
   const noPhone = (
     <div className="space-y-1">
@@ -534,28 +533,6 @@ async function Firm({ params }: Props) {
                     </>
                   }
                 />
-              </section>
-            ),
-          },
-          {
-            id: "message",
-            label: "Follow-up message",
-            content: (
-              <section aria-labelledby="message" className={`${card} max-w-3xl text-sm`}>
-                <h2 id="message" className={h2}>
-                  Follow-up message, if nobody answers
-                </h2>
-                <div className="mt-3">
-                  {sheet ? (
-                    <FirstMessage
-                      initial={piecesToText(message)}
-                      firmId={firm.id}
-                      gaps={openGaps(message)}
-                    />
-                  ) : (
-                    <p className="text-ink-soft">The message could not be prepared.</p>
-                  )}
-                </div>
               </section>
             ),
           },

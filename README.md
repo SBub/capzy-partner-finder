@@ -124,7 +124,7 @@ ready to use, and the 20 firms of one list show a direction, not proof.
 
 ### What PostHog measures
 
-PostHog answers one question: how is the tool used? It receives a fixed list of 16 events and
+PostHog answers one question: how is the tool used? It receives a fixed list of 15 events and
 nothing else. A property that is not on the allow list is dropped before sending.
 
 | Question                                                  | Events                                                                          |
@@ -132,7 +132,7 @@ nothing else. A property that is not on the allow list is dropped before sending
 | Do people get to a list, and for which city?              | `city_searched`, `list_shown` (the city is sent as a code, never as typed text) |
 | Do they trust the order, or jump around?                  | `firm_opened`, with the firm's place in the list                                |
 | Do they look at sources and likely doubts before calling? | `source_link_opened`, `doubt_opened`                                            |
-| Do they use what the page prepares?                       | `phone_copied`, `script_copied`, `first_message_copied`                         |
+| Do they use what the page prepares?                       | `phone_copied`, `script_copied`                                                 |
 | How many calls are started and finished?                  | `call_started`, `result_saved` (the result label and script version, no notes)  |
 | Are results left unsaved?                                 | `notes_missing_shown`                                                           |
 | How good is our data?                                     | `firm_reported_wrong`, with one of four fixed labels; `checks_run`              |
