@@ -1,5 +1,6 @@
 "use server";
 import { after } from "next/server";
+import { z } from "zod";
 import { trackServer } from "@/lib/analytics/server";
 import { requireActor, type Actor } from "@/lib/auth/server";
 import { processPending, type ProcessResult } from "@/lib/learning/analyse";
@@ -12,9 +13,13 @@ import {
 import {
   approveProposal,
   getProposal,
+  promoteApproved,
   rejectProposal,
+  withdrawApproval,
   type ApproveResult,
+  type PromoteResult,
   type RejectResult,
+  type WithdrawResult,
 } from "@/lib/learning/proposals";
 import { getCallLearning, type CallLearning } from "@/lib/learning/queries";
 import { simulateConversation, type SimulateCallResult } from "@/lib/learning/simulate";
@@ -23,7 +28,8 @@ import { UUID } from "@/lib/queries/format";
 /**
  * What the screens call for the learning step. Every action checks who is signed in.
  * Deciding on a suggestion, simulating a list and resetting it are for a sales lead only: the functions
- * they call refuse a salesperson, and the database refuses again for approve and reject.
+ * they call refuse a salesperson, and the database refuses again for approve,
+ * reject, withdraw and promote.
  */
 
 const LEAD_ONLY = "Only a sales lead can do this. Nothing was changed.";
@@ -101,7 +107,10 @@ export async function resetSimulationAction(groupId: string): Promise<ResetResul
   return resetSimulation(groupId, actor);
 }
 
-/** Approve a suggestion, with the lead's own wording if they changed it (one spoken sentence per line). Sales lead only. */
+/**
+ * Approve a suggestion, with the lead's own wording if they changed it (one spoken sentence per line).
+ * The script in use does not change until the approved suggestions are promoted. Sales lead only.
+ */
 export async function approveProposalAction(
   proposalId: string,
   editedText?: string | null,
@@ -111,7 +120,7 @@ export async function approveProposalAction(
   if (!UUID.test(proposalId))
     return { ok: false, error: "proposal_not_found", message: "This suggestion was not found." };
   const result = await approveProposal(proposalId, actor, editedText);
-  if (result.ok && result.created) {
+  if (result.ok && result.approved) {
     const proposal = await getProposal(proposalId);
     if (proposal) {
       await trackServer("suggestion_decided", {
@@ -124,6 +133,49 @@ export async function approveProposalAction(
     }
   }
   return result;
+}
+
+/** Take an approval back, as long as it is not part of a script version. Sales lead only. */
+export async function withdrawApprovalAction(proposalId: string): Promise<WithdrawResult> {
+  const actor = await requireActor();
+  if (!isSalesLead(actor)) return { ok: false, error: "sales_lead_only", message: LEAD_ONLY };
+  if (!UUID.test(proposalId))
+    return { ok: false, error: "proposal_not_found", message: "This suggestion was not found." };
+  return withdrawApproval(proposalId, actor);
+}
+
+// The words are compared with the saved ones exactly, so they are checked here but never tidied.
+const PROMOTE_INPUT = z.object({
+  baseVersion: z.number().int(),
+  suggestions: z
+    .array(
+      z.object({
+        id: z.string().regex(UUID),
+        lines: z.array(z.string().refine((line) => line.trim() !== "")).min(1),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+
+/**
+ * Promote every approved suggestion together: one new script version, used from the next call.
+ * Takes what the page showed, and changes nothing when that is no longer what waits. Sales lead only.
+ */
+export async function promoteApprovedAction(shown: {
+  baseVersion: number;
+  suggestions: { id: string; lines: string[] }[];
+}): Promise<PromoteResult> {
+  const actor = await requireActor();
+  if (!isSalesLead(actor)) return { ok: false, error: "sales_lead_only", message: LEAD_ONLY };
+  const input = PROMOTE_INPUT.safeParse(shown);
+  if (!input.success)
+    return {
+      ok: false,
+      error: "approvals_changed",
+      message: "The list of approved suggestions could not be read. Nothing was promoted.",
+    };
+  return promoteApproved(actor, input.data);
 }
 
 /** Reject a suggestion with a short reason. Sales lead only. */

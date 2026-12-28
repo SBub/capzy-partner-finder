@@ -4,6 +4,7 @@ import { allRows } from "../pick/data";
 import { speakerRole, type TranscriptLine } from "./conversation";
 import { DOUBT_TYPES, OTHER_DOUBT, doubtLabel } from "./doubts";
 import { PERSONAS, type Outcome } from "./personas";
+import { storedChanges } from "./proposals";
 import { SIMULATED_NOTICE, SIMULATOR_RULE_TEXT, TEMPLATE_NOTICE } from "./settings";
 
 export type CallLearning = {
@@ -194,14 +195,14 @@ export type VersionComparison = {
     approvedAt: string;
     changeSummary: string | null;
     basedOnSimulatedCalls: boolean;
-    /** The one step that changed against the version before, when this version came from a suggestion. */
-    change: {
+    /** The steps that changed against the version before, in script order. Empty when the version did not come from suggestions. */
+    changes: {
       doubtType: string;
       stepId: string;
       addedLines: string[];
       stepBefore: string[];
       stepAfter: string[];
-    } | null;
+    }[];
     calls: { simulated: number; real: number };
     /** Calls whose transcript was analysed. Doubt counts are out of this number. */
     analysed: { simulated: number; real: number };
@@ -237,13 +238,7 @@ export async function versionComparison(deps: { line?: string } = {}): Promise<V
     approved_by: string;
     approved_at: string;
     change_summary: string | null;
-    change: {
-      doubt_type: string;
-      step_id: string;
-      added_lines: string[];
-      step_before: string[];
-      step_after: string[];
-    } | null;
+    change: Parameters<typeof storedChanges>[0];
     based_on_simulated_calls: boolean;
   }[];
   const numbers = versions.map((v) => v.version);
@@ -310,15 +305,13 @@ export async function versionComparison(deps: { line?: string } = {}): Promise<V
         approvedAt: v.approved_at,
         changeSummary: v.change_summary,
         basedOnSimulatedCalls: v.based_on_simulated_calls,
-        change: v.change
-          ? {
-              doubtType: v.change.doubt_type,
-              stepId: v.change.step_id,
-              addedLines: v.change.added_lines,
-              stepBefore: v.change.step_before,
-              stepAfter: v.change.step_after,
-            }
-          : null,
+        changes: storedChanges(v.change).map((change) => ({
+          doubtType: change.doubt_type,
+          stepId: change.step_id,
+          addedLines: change.added_lines,
+          stepBefore: change.step_before,
+          stepAfter: change.step_after,
+        })),
         calls: split(mine),
         analysed: split(mine.filter((c) => analysedIds.has(c.id))),
         outcomes,

@@ -17,10 +17,14 @@ import { resetSimulation, simulateGroup } from "@/lib/learning/group";
 import type { LearningDeps } from "@/lib/learning/llm";
 import {
   approveProposal,
+  approvedProposals,
   draftProblem,
+  latestScriptVersion,
   openProposals,
+  promoteApproved,
   refreshProposals,
   rejectProposal,
+  withdrawApproval,
 } from "@/lib/learning/proposals";
 import { deliverSigned } from "@/lib/learning/simulate";
 import { handleTranscriptWebhook, signWebhook } from "@/lib/learning/webhook";
@@ -166,6 +170,21 @@ async function raise(line: Line, says: string): Promise<void> {
     const callId = await callWithTranscript(line, says);
     expect((await processPending({ callId, limit: 1 }, deps)).analysed).toBe(1);
   }
+}
+
+/** What the Script page sends when Promote is pressed: everything that waits on the line, as it is shown. */
+async function shownOn(line: Line) {
+  const baseVersion = await latestScriptVersion(line.name);
+  const waiting = await approvedProposals({ line: line.name });
+  return { baseVersion, suggestions: waiting.map((p) => ({ id: p.id, lines: p.addedLines })) };
+}
+/** Everything the newest version of the line says, one spoken sentence per entry. */
+async function spokenIn(line: Line): Promise<string[]> {
+  const version = await latestScriptVersion(line.name);
+  const { content } = must(
+    await db().from("script_version").select("content").eq("version", version).single(),
+  ) as { content: { steps: { say?: string[] }[] } };
+  return content.steps.flatMap((step) => step.say ?? []);
 }
 
 describe("(a) one transcript, one analysis", () => {
@@ -335,23 +354,13 @@ describe("(c) one open suggestion per script version and doubt", () => {
     expect(all.map((p) => `${p.doubt_type}:${p.status}`)).toEqual(["commission_allowed:open"]);
   }, 60_000);
 
-  /**
-   * WEAK. The database accepts an OPEN suggestion for a version that is no longer the latest. The
-   * app reads "which version is the latest" and writes the suggestion in two separate steps, so an
-   * analysis that finishes while a lead approves something can leave such a suggestion behind. It
-   * cannot be approved (the database answers script_changed), but it stays on the lead's page as
-   * open until someone rejects it, and the next version's closing step never looks at it again.
-   * Reproduction below: the row is written the way the app writes it, right after an approval.
-   * Proposed fix (SQL): a BEFORE INSERT trigger on script_proposal that takes the same lock as
-   * approve_proposal and refuses (or marks superseded) a row whose script_version is not
-   * latest_script_version(line).
-   */
+  // The database takes an open suggestion only for the newest version of its script line.
   test("an open suggestion cannot be written for a version that has already been replaced", async () => {
     const line = await makeLine();
     await raise(line, COMMISSION);
     const [open] = await openProposals({ line: line.name });
-    const approved = await approveProposal(open.id, LEAD);
-    expect(approved.ok).toBe(true);
+    expect((await approveProposal(open.id, LEAD)).ok).toBe(true);
+    expect((await promoteApproved(LEAD, await shownOn(line))).ok).toBe(true);
     const late = await db()
       .from("script_proposal")
       .insert({
@@ -373,25 +382,59 @@ describe("(c) one open suggestion per script version and doubt", () => {
 });
 
 describe("(d) two leads decide at once", () => {
-  it("two leads approve two DIFFERENT suggestions at the same instant, 3 rounds: exactly one new version, the other suggestion is closed", async () => {
+  it("two leads approve two DIFFERENT suggestions, then both promote, each at the same instant, 3 rounds: both approvals stand, exactly one new version holds both answers once", async () => {
     for (let round = 0; round < 3; round++) {
       const line = await makeLine();
       await raise(line, COMMISSION);
       await raise(line, BROKER);
       const open = await openProposals({ line: line.name });
       expect(open).toHaveLength(2);
-      const results = await together(2, (i) =>
-        approveProposal(open[i].id, i === 0 ? LEAD : LEAD_TWO),
+      const words = ["ZZAUDIT made-up answer one.", "ZZAUDIT made-up answer two."];
+      const approvals = await together(2, (i) =>
+        approveProposal(open[i].id, i === 0 ? LEAD : LEAD_TWO, words[i]),
       );
-      expect(results.filter((r) => r.ok)).toHaveLength(1);
-      expect(results.find((r) => !r.ok)).toMatchObject({ ok: false });
+      expect(approvals.map((r) => r.ok && r.approved)).toEqual([true, true]);
+      expect(await versionsOf(line)).toEqual([line.base]);
+
+      const shown = await shownOn(line);
+      const results = await together(2, (i) => promoteApproved(i === 0 ? LEAD : LEAD_TWO, shown));
+      expect(results.map((r) => r.ok && r.version)).toEqual([line.base + 1, line.base + 1]);
+      expect(results.filter((r) => r.ok && r.created)).toHaveLength(1);
       expect(await versionsOf(line)).toEqual([line.base, line.base + 1]);
-      const after = (await proposalsOf(line)).map((p) => p.status).sort();
-      expect(after).toEqual(["approved", "superseded"]);
+      const spoken = await spokenIn(line);
+      for (const text of words) expect(spoken.filter((said) => said === text)).toHaveLength(1);
     }
   }, 120_000);
 
-  it("approve and reject of the same suggestion at the same instant, 3 rounds: one decision stands and the versions agree with it", async () => {
+  it("an approval and a promotion at the same instant, 3 rounds: the approval is in the version or it waits, never lost", async () => {
+    for (let round = 0; round < 3; round++) {
+      const line = await makeLine();
+      await raise(line, COMMISSION);
+      await raise(line, BROKER);
+      const [first, second] = await openProposals({ line: line.name });
+      const words = "ZZAUDIT made-up late answer.";
+      expect((await approveProposal(first.id, LEAD)).ok).toBe(true);
+      const shown = await shownOn(line);
+      const [approved, promoted] = await Promise.all([
+        approveProposal(second.id, LEAD_TWO, words),
+        promoteApproved(LEAD, shown),
+      ]);
+      expect(approved).toMatchObject({ ok: true, approved: true });
+      if (!promoted.ok) {
+        // The approval came first: the list the lead saw was no longer the list that waits.
+        expect(promoted.error).toBe("approvals_changed");
+        expect(await versionsOf(line)).toEqual([line.base]);
+      }
+      const waiting = await approvedProposals({ line: line.name });
+      expect(waiting.map((p) => p.id)).toContain(second.id);
+      // Whoever was first, the next promotion takes it in, once.
+      expect(await promoteApproved(LEAD, await shownOn(line))).toMatchObject({ created: true });
+      expect((await spokenIn(line)).filter((said) => said === words)).toHaveLength(1);
+      expect(await approvedProposals({ line: line.name })).toEqual([]);
+    }
+  }, 120_000);
+
+  it("approve and reject of the same suggestion at the same instant, 3 rounds: one decision stands and there is no new version", async () => {
     for (let round = 0; round < 3; round++) {
       const line = await makeLine();
       await raise(line, COMMISSION);
@@ -401,15 +444,13 @@ describe("(d) two leads decide at once", () => {
         rejectProposal(open.id, LEAD_TWO, "made-up reason"),
       ]);
       const [row] = await proposalsOf(line);
-      const versions = await versionsOf(line);
+      expect(await versionsOf(line)).toEqual([line.base]);
       if (row.status === "approved") {
         expect(approved.ok).toBe(true);
         expect(rejected.ok).toBe(false);
-        expect(versions).toEqual([line.base, line.base + 1]);
       } else {
         expect(row.status).toBe("rejected");
         expect(approved.ok).toBe(false);
-        expect(versions).toEqual([line.base]);
       }
     }
   }, 120_000);
@@ -449,6 +490,37 @@ describe("(e) a new version closes the older open suggestions", () => {
   );
 });
 
+describe("(e2) a waiting approval outlives a version that comes from the code", () => {
+  it("it waits on the new version with its wording, and can be promoted there", async () => {
+    const line = await makeLine();
+    await raise(line, COMMISSION);
+    const [open] = await openProposals({ line: line.name });
+    expect((await approveProposal(open.id, LEAD, "ZZAUDIT made-up words.")).ok).toBe(true);
+    ownerInsert("script_version", {
+      version: line.base + 1,
+      line: line.name,
+      base_version: line.base,
+      content: SCRIPT_V1,
+      change_summary: "ZZAUDIT made-up next version",
+      approved_by: "ZZAUDIT",
+    });
+    expect(await approvedProposals({ line: line.name })).toMatchObject([
+      {
+        id: open.id,
+        scriptVersion: line.base + 1,
+        raisedInVersion: line.base,
+        addedLines: ["ZZAUDIT made-up words."],
+      },
+    ]);
+    expect(await promoteApproved(LEAD_TWO, await shownOn(line))).toMatchObject({
+      ok: true,
+      created: true,
+      version: line.base + 2,
+    });
+    expect(await spokenIn(line)).toContain("ZZAUDIT made-up words.");
+  });
+});
+
 describe("(f) a call keeps the script version it was started with", () => {
   it("the version changes in the middle of a call: the call, its result and its doubts stay on the old version", async () => {
     const line = await makeLine();
@@ -457,6 +529,7 @@ describe("(f) a call keeps the script version it was started with", () => {
     const callId = await startCall(firm.id, line.base);
     const [open] = await openProposals({ line: line.name });
     expect((await approveProposal(open.id, LEAD)).ok).toBe(true);
+    expect((await promoteApproved(LEAD, await shownOn(line))).ok).toBe(true);
     expect(await versionsOf(line)).toEqual([line.base, line.base + 1]);
 
     expect((await deliverSigned(body(callId, BROKER))).body.status).toBe("stored");
@@ -845,7 +918,7 @@ describe("(j) the model's answer is never trusted", () => {
 });
 
 describe("(k) sales-lead-only actions, checked on the server", () => {
-  it("a salesperson is refused: run the simulation, reset it, approve, reject, and making the list in the search step", async () => {
+  it("a salesperson is refused: run the simulation, reset it, approve, withdraw, promote, reject, and making the list in the search step", async () => {
     const line = await makeLine();
     await raise(line, COMMISSION);
     const [open] = await openProposals({ line: line.name });
@@ -854,6 +927,15 @@ describe("(k) sales-lead-only actions, checked on the server", () => {
       error: "sales_lead_only",
     });
     expect(await rejectProposal(open.id, SALESPERSON, "made-up")).toMatchObject({
+      ok: false,
+      error: "sales_lead_only",
+    });
+    expect(await withdrawApproval(open.id, SALESPERSON)).toMatchObject({
+      ok: false,
+      error: "sales_lead_only",
+    });
+    const shown = { baseVersion: line.base, suggestions: [{ id: open.id, lines: ["made-up"] }] };
+    expect(await promoteApproved(SALESPERSON, shown)).toMatchObject({
       ok: false,
       error: "sales_lead_only",
     });
@@ -882,22 +964,40 @@ describe("(k) sales-lead-only actions, checked on the server", () => {
     expect(made).toBe(1);
   });
 
-  it("the database refuses an approval or a rejection that does not say 'sales lead'", async () => {
+  it("the database refuses an approval, a withdrawal, a promotion or a rejection that does not say 'sales lead'", async () => {
     const line = await makeLine();
     await raise(line, COMMISSION);
     const [open] = await openProposals({ line: line.name });
     for (const role of ["salesperson", "", "SALES_LEAD", "sales_lead "]) {
-      const a = await db().rpc("approve_proposal", {
-        p_id: open.id,
-        p_actor: "ZZAUDIT",
-        p_role: role,
-        p_content: {},
-        p_final_lines: ["x"],
-        p_edited: false,
-        p_summary: "x",
-        p_change: {},
-      });
-      expect(a.error?.message ?? "accepted").toContain("sales_lead_only");
+      const who = { p_actor: "ZZAUDIT", p_role: role };
+      for (const [name, args] of [
+        ["approve_suggestion", { p_id: open.id, p_final_lines: ["x"], p_edited: false }],
+        ["withdraw_approval", { p_id: open.id }],
+        [
+          "promote_approved",
+          {
+            p_base: line.base,
+            p_content: {},
+            p_changes: [{ proposal_id: open.id }],
+            p_summary: "x",
+          },
+        ],
+        // The one-step approval of older code, for as long as it exists.
+        [
+          "approve_proposal",
+          {
+            p_id: open.id,
+            p_content: {},
+            p_final_lines: ["x"],
+            p_edited: false,
+            p_summary: "x",
+            p_change: {},
+          },
+        ],
+      ] as const) {
+        const refused = await db().rpc(name, { ...who, ...args });
+        expect(refused.error?.message ?? "accepted", name).toContain("sales_lead_only");
+      }
       const r = await db().rpc("reject_proposal", {
         p_id: open.id,
         p_actor: "ZZAUDIT",

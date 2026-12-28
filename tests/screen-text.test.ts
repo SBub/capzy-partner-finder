@@ -78,9 +78,9 @@ describe("the message after Reset simulated calls", () => {
     );
   });
 
-  it("says which script version was kept because other calls use it", () => {
+  it("says which script version was kept because other calls or suggestions use it", () => {
     expect(resetSummary({ ...base, keptVersions: [2] })).toBe(
-      "Removed: 20 simulated calls. 20 firms are back to the earlier status. Script version 2 is kept: other calls use it.",
+      "Removed: 20 simulated calls. 20 firms are back to the earlier status. Script version 2 is kept: other calls or suggestions use it.",
     );
   });
 });
