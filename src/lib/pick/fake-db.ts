@@ -14,8 +14,25 @@ type Rpc = (args: Record<string, unknown>) => unknown;
 const at = (row: Row, path: string): unknown =>
   path.split(".").reduce<unknown>((value, key) => (value as Row | null | undefined)?.[key], row);
 
+const parentOf = (column: string): string => column.split(".").slice(0, -1).join(".");
+
+/** The joined tables a select marks as required: "a, firm!inner(fact!inner(key))" gives firm and firm.fact. */
+function innerJoins(columns: string): string[] {
+  const paths: string[] = [];
+  const open: string[] = [];
+  for (const part of columns.matchAll(/(\w+)(!inner)?\s*\(|\)/g)) {
+    if (part[0] === ")") open.pop();
+    else {
+      open.push(part[1]);
+      if (part[2]) paths.push(open.join("."));
+    }
+  }
+  return paths;
+}
+
 class FakeQuery implements PromiseLike<{ data: unknown; error: null; count: number | null }> {
-  private filters: ((row: Row) => boolean)[] = [];
+  private filters: { column: string; fits: (value: unknown) => boolean }[] = [];
+  private inner: string[] = [];
   private sort: { column: string; ascending: boolean }[] = [];
   private window: [number, number] | null = null;
   private one = false;
@@ -24,39 +41,60 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: null; count: numb
 
   constructor(private rows: Row[]) {}
 
-  select(_columns?: string, options?: { count?: string; head?: boolean }): this {
+  select(columns?: string, options?: { count?: string; head?: boolean }): this {
     if (options?.head) this.countOnly = true;
+    this.inner = innerJoins(columns ?? "");
     return this;
+  }
+  private where(column: string, fits: (value: unknown) => boolean): this {
+    this.filters.push({ column, fits });
+    return this;
+  }
+  /**
+   * A joined table that holds many rows per row (an array here) follows the real rule for a required
+   * join: the row is kept when at least one joined row passes every filter on that table together.
+   * A filter through such a join that the select did not mark `!inner` throws: the real database
+   * would keep the row, so the filter would be quietly ignored.
+   */
+  private fits(row: Row): boolean {
+    const own = this.filters.filter(({ column }) => !Array.isArray(at(row, parentOf(column))));
+    if (!own.every(({ column, fits }) => fits(at(row, column)))) return false;
+    const joined = this.filters.filter((filter) => !own.includes(filter));
+    for (const { column } of joined)
+      if (!this.inner.includes(parentOf(column)))
+        throw new Error(`fake database: ${column} filters a joined table that is not !inner`);
+    return this.inner.every((path) => {
+      const value = at(row, path);
+      if (!Array.isArray(value)) return (value ?? null) !== null;
+      const about = joined.filter(({ column }) => parentOf(column) === path);
+      return (value as Row[]).some((child) =>
+        about.every(({ column, fits }) => fits(child[column.slice(path.length + 1)])),
+      );
+    });
   }
   update(patch: Row): this {
     this.patch = patch;
     return this;
   }
   eq(column: string, value: unknown): this {
-    this.filters.push((row) => at(row, column) === value);
-    return this;
+    return this.where(column, (found) => found === value);
   }
   in(column: string, values: unknown[]): this {
-    this.filters.push((row) => values.includes(at(row, column)));
-    return this;
+    return this.where(column, (found) => values.includes(found));
   }
   is(column: string, value: null): this {
-    this.filters.push((row) => (at(row, column) ?? null) === value);
-    return this;
+    return this.where(column, (found) => (found ?? null) === value);
   }
   not(column: string, operator: string, value: null): this {
     if (operator !== "is" || value !== null)
       throw new Error(`fake database: not(${operator}) is not understood`);
-    this.filters.push((row) => (at(row, column) ?? null) !== null);
-    return this;
+    return this.where(column, (found) => (found ?? null) !== null);
   }
   gt(column: string, value: number | string): this {
-    this.filters.push((row) => (at(row, column) as number | string) > value);
-    return this;
+    return this.where(column, (found) => (found as number | string) > value);
   }
   gte(column: string, value: number | string): this {
-    this.filters.push((row) => (at(row, column) as number | string) >= value);
-    return this;
+    return this.where(column, (found) => (found as number | string) >= value);
   }
   order(column: string, options?: { ascending?: boolean }): this {
     this.sort.push({ column, ascending: options?.ascending ?? true });
@@ -76,7 +114,7 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: null; count: numb
   }
 
   private run(): { data: unknown; error: null; count: number | null } {
-    let found = this.rows.filter((row) => this.filters.every((fits) => fits(row)));
+    let found = this.rows.filter((row) => this.fits(row));
     if (this.patch) for (const row of found) Object.assign(row, this.patch);
     for (const { column, ascending } of [...this.sort].reverse()) {
       found = [...found].sort((a, b) => {

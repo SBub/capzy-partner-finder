@@ -44,6 +44,47 @@ export function LinesSkeleton({
   );
 }
 
+/** Above the Firms list: the headline, the four numbers, then the strip of opening lines. */
+export function FirmsHeaderSkeleton() {
+  return (
+    <Loading what="the summary of the list" className="mb-6 space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+        <div className="min-w-[18rem] flex-1 space-y-2.5">
+          <Skeleton className="h-8 w-80 max-w-full" />
+          <Skeleton className="h-3.5 w-11/12" />
+          <Skeleton className="h-3.5 w-2/3" />
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((index) => (
+            <div
+              key={index}
+              className="min-w-36 rounded-card border border-line-soft bg-surface px-4 py-3"
+            >
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="mt-2 h-6 w-14" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="rounded-card border border-line-soft bg-surface px-4 pt-3 pb-1">
+        <Skeleton className="h-5 w-40" />
+        {Array.from({ length: 5 }, (_, index) => (
+          <div
+            key={index}
+            className="flex items-start gap-3 border-b border-stone-100 py-2.5 last:border-0"
+          >
+            <Skeleton className="h-4 w-48 shrink-0" />
+            <span className="block flex-1 space-y-1.5">
+              <Skeleton className="h-4 w-11/12" />
+              <Skeleton className="h-3 w-2/3" />
+            </span>
+          </div>
+        ))}
+      </div>
+    </Loading>
+  );
+}
+
 /** The Firms list: the title and the four fields, then the table with twenty rows of the real height. */
 export function FirmsListSkeleton() {
   return (

@@ -1,4 +1,5 @@
-import { Suspense, type ReactNode } from "react";
+import { Suspense, cache, type ReactNode } from "react";
+import { FirmsHeader } from "@/components/FirmsHeader";
 import { FirmTable } from "@/components/FirmTable";
 import { FirmsToolbar } from "@/components/FirmsToolbar";
 import { NumberNeeded } from "@/components/NumberNeeded";
@@ -8,31 +9,60 @@ import {
   SearchAgainButton,
   SearchProgress,
 } from "@/components/Search";
-import { FirmsListSkeleton } from "@/components/Skeleton";
+import { FirmsHeaderSkeleton, FirmsListSkeleton } from "@/components/Skeleton";
 import { TrackOnMount } from "@/components/Tracking";
 import { card, statusLine } from "@/components/ui";
 import { requireActor } from "@/lib/auth/server";
 import type { SearchRunView } from "@/lib/contracts";
 import { getCities, getFirmList, type FirmList } from "@/lib/queries/firms";
+import { getFirmsHeader, type FirmsHeader as FirmsHeaderData } from "@/lib/queries/firms-header";
 import { simulationProgress, type SimulationProgress } from "@/lib/learning";
 import { numberNeeded } from "@/lib/pick";
 import { getSearchRun } from "@/lib/search";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
+/** Asked once per page view, by the summary and by the list. */
+const savedCities = cache(getCities);
+
 export default function FirmsPage({ searchParams }: Props) {
   return (
-    <Suspense fallback={<FirmsListSkeleton />}>
-      <CityList searchParams={searchParams} />
-    </Suspense>
+    <>
+      {/* Its own boundary: the summary shows as soon as its numbers are read, whatever the list is doing. */}
+      <Suspense fallback={<FirmsHeaderSkeleton />}>
+        <CitySummary searchParams={searchParams} />
+      </Suspense>
+      <Suspense fallback={<FirmsListSkeleton />}>
+        <CityList searchParams={searchParams} />
+      </Suspense>
+    </>
   );
+}
+
+/** The headline, the four numbers and the first opening lines of the city shown. Nothing when there is no list. */
+async function CitySummary({ searchParams }: Props) {
+  await requireActor();
+  const params = await searchParams;
+  const asked = typeof params.city === "string" ? params.city.trim().slice(0, 80) : "";
+  let cityLabel = "";
+  let header: FirmsHeaderData | null = null;
+  try {
+    const cities = await savedCities();
+    const cityKey = asked || cities[0]?.cityKey || "";
+    if (!cityKey) return null;
+    cityLabel = cities.find((city) => city.cityKey === cityKey)?.cityLabel ?? cityKey;
+    header = await getFirmsHeader(cityKey);
+  } catch {
+    header = null; // secondary: the list below does not depend on it
+  }
+  return header ? <FirmsHeader cityLabel={cityLabel} header={header} /> : null;
 }
 
 async function CityList({ searchParams }: Props) {
   const actor = await requireActor();
   const params = await searchParams;
   const asked = typeof params.city === "string" ? params.city.trim().slice(0, 80) : "";
-  const cities = await getCities();
+  const cities = await savedCities();
   const cityKey = asked || cities[0]?.cityKey || "";
 
   if (!cityKey) {
