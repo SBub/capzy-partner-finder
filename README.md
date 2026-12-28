@@ -87,6 +87,7 @@ The simulation proves the pipeline, not the insight. Real insight needs real cal
 | Soft target         | A list of 20 a salesperson can phone today              | Yes                     | A firm takes a place only with a phone number, from its own website or its Google Maps listing. The others are listed under "Number needed".                                                                                                                                                                                                 |
 | Scale               | Under 1,000 firms per city                              | Measured                | First city: 884 firms in the pool, 676 from Companies House, 331 map listings.                                                                                                                                                                                                                                                               |
 | Speed               | First full search of a city                             | About 50 minutes        | Bound by outside rate limits and slow websites, not by the database. A repeat search does only what is new, in a few minutes.                                                                                                                                                                                                                |
+| Speed               | The Firms page opens without a long wait                | Yes, measured locally   | Targets: rows under 1.5 s, "Number needed" under 2 s. With 200 ms added to every request (a stand-in, not a production measurement), two cities: rows 1.1 s and 0.9 s; "Number needed" 0.3 s and 0.4 s, before 15 s and 26 s. The pool is one read instead of one per 100 firms.                                                             |
 
 An independent audit of these guarantees, with one database test per guarantee, is in
 `tests/audit/`.
@@ -384,6 +385,13 @@ yarn test:unit     # the unit tests; no database, no network
 yarn test:coverage # the unit tests, with how much of the code they run
 yarn test          # everything; needs the local database
 yarn test:audit    # the guarantees, one file each
+```
+
+How long the reads of the Firms page take, on the local database, with 200 ms added to every
+request. It fails when a target is missed:
+
+```bash
+yarn tsx --env-file=.env.development scripts/time-firms-page.ts --delay 200
 ```
 
 ## Releasing
