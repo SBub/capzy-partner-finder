@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EVENT_NAMES,
   WRONG_LABELS,
@@ -7,6 +7,7 @@ import {
   isAllowedEvent,
   type AnalyticsEvents,
 } from "./events";
+import { analyticsKey } from "./events";
 
 describe("the code that stands for a city", () => {
   it("is 'c_' and 14 hex characters, and never holds the words that were typed", () => {
@@ -157,5 +158,27 @@ describe("the fixed list of events", () => {
 
   it("the labels of a 'something is wrong' report all pass as labels", () => {
     for (const label of WRONG_LABELS) expect(cleanProps({ label })).toEqual({ label });
+  });
+});
+
+describe("where analytics is switched on", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is off on a developer's machine even when a key is set", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "test-only-key");
+    expect(analyticsKey()).toBeNull();
+  });
+
+  it("is off without a key", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "");
+    expect(analyticsKey()).toBeNull();
+  });
+
+  it("is on in production with a key", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "test-only-key");
+    expect(analyticsKey()).toBe("test-only-key");
   });
 });

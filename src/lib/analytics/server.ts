@@ -1,17 +1,14 @@
 import { after } from "next/server";
 import { PostHog } from "posthog-node";
 import { anonymousId } from "@/lib/auth/server";
-import { cleanProps, type AnalyticsEvent, type AnalyticsEvents } from "./events";
+import { analyticsKey, cleanProps, type AnalyticsEvent, type AnalyticsEvents } from "./events";
 
 let client: PostHog | null | undefined;
 
 function posthogClient(): PostHog | null {
   if (client !== undefined) return client;
-  const key = process.env.NEXT_PUBLIC_POSTHOG_KEY;
+  const key = analyticsKey();
   if (!key) {
-    if (process.env.NODE_ENV === "development") {
-      console.warn("NEXT_PUBLIC_POSTHOG_KEY is not set: product analytics is switched off.");
-    }
     client = null;
     return client;
   }

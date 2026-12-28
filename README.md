@@ -139,6 +139,9 @@ nothing else. A property that is not on the allow list is dropped before sending
 | Is the AI useful to the sales lead?                       | `suggestion_opened`, `suggestion_decided` (approved, changed or rejected)       |
 | Is the simulation used?                                   | `list_simulated`                                                                |
 
+Analytics is switched off when the app runs on a developer's machine, so testing never mixes
+with real use.
+
 PostHog does not measure business results. Joined firms, results per script version and doubts
 are counted from the database, because an analytics event can be lost or blocked and a database
 row cannot.

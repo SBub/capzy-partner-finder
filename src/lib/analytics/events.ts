@@ -152,3 +152,12 @@ export function cleanProps(
 export function isAllowedEvent(name: string): name is AnalyticsEvent {
   return (EVENT_NAMES as readonly string[]).includes(name);
 }
+
+/**
+ * The PostHog key, or null when analytics must stay off: no key is set, or the app runs on a
+ * developer's machine (`next dev`). Local use is testing, and it must not mix with real use.
+ */
+export function analyticsKey(): string | null {
+  if (process.env.NODE_ENV === "development") return null;
+  return process.env.NEXT_PUBLIC_POSTHOG_KEY || null;
+}
