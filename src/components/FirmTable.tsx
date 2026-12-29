@@ -21,6 +21,7 @@ import { SimulationControls } from "./SimulationControls";
 import { displayName } from "./names";
 import { Select, type SelectOption } from "./Select";
 import { PILL_TONE, STATUS_DOT, eyebrow, link } from "./ui";
+import { pressableRow, useRowPress } from "./useRowPress";
 
 const STATUS_FILTER_LABEL: Record<StatusKey, string> = {
   notes_missing: "Notes missing",
@@ -125,6 +126,8 @@ export function FirmTable({
 
   const shown = shownFirms(rows, { size, status: statusFilter, sort });
   const press = (key: SortKey) => setSort(pressSort(sort, key));
+  // A press anywhere on a row opens the firm. The name stays a real link for the keyboard and screen readers.
+  const { pending: firmPending, onRowClick } = useRowPress();
 
   return (
     <div className="space-y-3">
@@ -184,7 +187,7 @@ export function FirmTable({
 
       {status}
 
-      <TopBar pending={cityPending} />
+      <TopBar pending={cityPending || firmPending} />
       <div
         aria-busy={cityPending}
         className={`relative overflow-x-auto rounded-card border border-line-soft bg-surface transition-opacity ${cityPending ? "opacity-60" : ""}`}
@@ -273,7 +276,8 @@ export function FirmTable({
             {shown.map((row) => (
               <tr
                 key={row.firmId}
-                className={`h-10 border-b border-stone-100 align-middle last:border-0 max-lg:h-11 ${row.notesMissing ? "bg-amber-50" : "bg-surface"}`}
+                onClick={(event) => onRowClick(event, `/firms/${row.firmId}`)}
+                className={`h-10 border-b border-stone-100 align-middle last:border-0 max-lg:h-11 ${pressableRow} ${row.notesMissing ? "bg-amber-50 hover:bg-amber-100 active:bg-amber-100" : "bg-surface hover:bg-mint active:bg-mint"}`}
               >
                 <td className={`${td} text-right leading-6 text-ink-soft tabular-nums`}>
                   {row.position}

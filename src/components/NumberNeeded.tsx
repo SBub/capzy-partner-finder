@@ -1,9 +1,11 @@
 "use client";
 import { AppLink as Link } from "@/components/AppLink";
 import { useState } from "react";
+import { TopBar } from "./AppLink";
 import { InfoTip } from "./InfoTip";
 import { numberNeededRows, type NumberNeededFirm } from "./number-needed";
 import { link } from "./ui";
+import { pressableRow, useRowPress } from "./useRowPress";
 
 const th = "px-3 py-2 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-ink-soft";
 const td = "px-3 py-2 align-top";
@@ -18,9 +20,12 @@ export function NumberNeeded({
 }) {
   const rows = numberNeededRows(firms, cityLabel);
   const [open, setOpen] = useState(false);
+  // A press anywhere on a row opens the firm, except on its "Search the web" link.
+  const { pending, onRowClick } = useRowPress();
   if (rows.length === 0) return null;
   return (
     <section aria-label="Number needed" className="mt-6 text-sm">
+      <TopBar pending={pending} />
       {/* A button, not <details>: the info button sits beside it, and a button may not live inside a summary. */}
       <div className="flex items-center gap-1.5">
         <button
@@ -67,7 +72,11 @@ export function NumberNeeded({
             </thead>
             <tbody className="divide-y divide-line-soft">
               {rows.map((row) => (
-                <tr key={row.firmId}>
+                <tr
+                  key={row.firmId}
+                  onClick={(event) => onRowClick(event, `/firms/${row.firmId}`)}
+                  className={`${pressableRow} hover:bg-mint active:bg-mint`}
+                >
                   <td className={td}>
                     <Link href={`/firms/${row.firmId}`} className={link}>
                       {row.name}
