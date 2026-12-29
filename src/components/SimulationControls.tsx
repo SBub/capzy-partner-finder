@@ -172,7 +172,9 @@ export function SimulationControls({
             role="status"
           >
             {started || busy ? (
-              <span>
+              // On a small screen the sentence is for screen readers only: it does not fit beside the Filter
+              // button. A run that is at work shows its count on the button there.
+              <span className="max-lg:sr-only">
                 {progress.withResult} of {progress.total} simulated calls done
               </span>
             ) : null}
@@ -200,6 +202,9 @@ export function SimulationControls({
                 className="size-3 animate-spin rounded-full border-2 border-line-strong border-t-leaf motion-reduce:animate-none"
               />
               Simulating
+              <span aria-hidden="true" className="tabular-nums lg:hidden">
+                {progress.withResult}/{progress.total}
+              </span>
             </button>
           ) : (
             <button

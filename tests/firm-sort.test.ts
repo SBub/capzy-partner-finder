@@ -3,6 +3,7 @@ import {
   DEFAULT_SORT,
   SORT_COLUMNS,
   STATUS_ORDER,
+  activeFilters,
   ariaSort,
   compareFirms,
   pressSort,
@@ -187,6 +188,15 @@ describe("filtering the Firms list", () => {
       ids(shownFirms(rows, { size: "small_team", status: "new", sort: DEFAULT_SORT })),
     ).toEqual(["c"]);
     expect(shownFirms(rows, { size: "solo", status: "joined", sort: DEFAULT_SORT })).toEqual([]);
+  });
+});
+
+describe("counting the filters that are on", () => {
+  it("counts the type and the status, each once, and nothing when both are on All", () => {
+    expect(activeFilters({ size: "all", status: "all" })).toBe(0);
+    expect(activeFilters({ size: "solo", status: "all" })).toBe(1);
+    expect(activeFilters({ size: "all", status: "joined" })).toBe(1);
+    expect(activeFilters({ size: "small_team", status: "new" })).toBe(2);
   });
 });
 
