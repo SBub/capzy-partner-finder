@@ -7,8 +7,9 @@ import { numberNeededRows, type NumberNeededFirm } from "./number-needed";
 import { link } from "./ui";
 import { pressableRow, useRowPress } from "./useRowPress";
 
-const th = "px-3 py-2 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-ink-soft";
-const td = "px-3 py-2 align-top";
+const th =
+  "px-3 py-2 max-sm:px-2 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-ink-soft";
+const td = "px-3 py-2 align-top max-sm:px-2";
 
 /** Firms that passed every check but have no phone number. Secondary to the list, closed until opened. */
 export function NumberNeeded({
@@ -52,7 +53,7 @@ export function NumberNeeded({
         />
       </div>
       <div id="number-needed-rows" hidden={!open}>
-        <div className="mt-2 overflow-x-auto rounded-card border border-line-soft bg-surface">
+        <div className="relative mt-2 overflow-x-auto rounded-card border border-line-soft bg-surface">
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-line-soft">
@@ -85,8 +86,8 @@ export function NumberNeeded({
                   <td className={`${td} text-right tabular-nums`}>
                     {row.clients ?? <span className="text-ink-soft">no estimate</span>}
                   </td>
-                  <td className={`${td} whitespace-nowrap`}>{row.type}</td>
-                  <td className={`${td} whitespace-nowrap`}>
+                  <td className={`${td} sm:whitespace-nowrap`}>{row.type}</td>
+                  <td className={`${td} sm:whitespace-nowrap`}>
                     <a
                       href={row.searchUrl}
                       target="_blank"
