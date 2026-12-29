@@ -61,11 +61,13 @@ function Tile({
 }) {
   const body = (
     <>
-      <p className="text-[13px] font-semibold text-ink-soft">{label}</p>
+      <p className="text-[13px] font-semibold text-ink-soft max-lg:whitespace-nowrap">{label}</p>
       <p className="mt-1 font-display text-[32px] leading-none font-extrabold tracking-[-0.03em] text-ink tabular-nums">
         {value}
         {of !== undefined ? (
-          <span className="ml-1.5 text-base font-semibold tracking-normal text-ink-soft">
+          // Beside the number on a wide screen. On a small one the tiles are narrow: the big number stands
+          // alone and this part sits under it, always on one line.
+          <span className="ml-1.5 text-base font-semibold tracking-normal whitespace-nowrap text-ink-soft max-lg:mt-1.5 max-lg:ml-0 max-lg:block max-lg:text-sm max-lg:leading-5">
             of {of} · {percent(value, of)}%
           </span>
         ) : null}
@@ -351,7 +353,8 @@ async function Results() {
           : ""}
         . Doubts are counted in analysed conversations, which can include a call that is still open.
       </p>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* One tile per row on the narrowest phones, where two would break their titles; then two, then four. */}
+      <div className="grid grid-cols-2 gap-3 max-[419px]:grid-cols-1 lg:grid-cols-4">
         <Tile
           label="Calls with a result"
           value={total}

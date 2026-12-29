@@ -65,7 +65,8 @@ export function InfoTip({
         type="button"
         aria-label={`About ${about}`}
         aria-describedby={id}
-        className="inline-flex size-5 items-center justify-center rounded-full text-ink-faint hover:text-ink"
+        // For a finger the button takes presses 8px around its drawing, without moving anything.
+        className="relative inline-flex size-5 items-center justify-center rounded-full text-ink-faint hover:text-ink pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
         onFocus={show}
         onBlur={hide}
         onClick={show}

@@ -186,7 +186,7 @@ export function Select({
               id={`${id}-option-${index}`}
               role="option"
               aria-selected={option.value === current}
-              className={`flex cursor-pointer items-center gap-2 py-1.5 pr-4 pl-2.5 text-[13px] ${index === active ? "bg-mint" : "hover:bg-mint"} ${option.value === current ? "font-semibold" : ""}`}
+              className={`flex cursor-pointer items-center gap-2 py-1.5 pr-4 pl-2.5 text-[13px] pointer-coarse:py-3 pointer-coarse:text-sm ${index === active ? "bg-mint" : "hover:bg-mint"} ${option.value === current ? "font-semibold" : ""}`}
               onMouseDown={(event) => event.preventDefault()}
               onMouseEnter={() => setActive(index)}
               onClick={() => choose(option)}

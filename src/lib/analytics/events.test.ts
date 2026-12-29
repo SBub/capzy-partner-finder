@@ -127,7 +127,6 @@ describe("the fixed list of events", () => {
       source_link_opened: true,
       script_copied: true,
       doubt_opened: true,
-      phone_copied: true,
       call_started: true,
       result_saved: true,
       notes_missing_shown: true,
