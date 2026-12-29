@@ -180,7 +180,8 @@ async function Firm({ params }: Props) {
           .steps
       : []);
   const tags = sheet?.tags ?? [];
-  const part = "py-3 first:pt-0 last:pb-0";
+  // Below 1024px each block of the panel gets a little more room around its dividing line. A large screen is unchanged.
+  const part = "py-3 first:pt-0 last:pb-0 max-lg:py-4 max-lg:first:pt-0 max-lg:last:pb-0";
   const name = displayName(firm.name);
   const found =
     data.facts.filter(
@@ -202,8 +203,9 @@ async function Firm({ params }: Props) {
         }}
       />
 
-      <header className="space-y-2 desk:flex-none">
-        <div className="flex items-center justify-between gap-4 text-xs">
+      {/* Below 1024px: the Back row, a clear gap, the name, then the tags as one group. From 1024px the name and the tags share a line, as before. */}
+      <header className="space-y-2 max-lg:space-y-3 desk:flex-none">
+        <div className="flex items-center justify-between gap-4 text-xs max-lg:pb-1">
           <Link
             href={data.listPlace ? `/?city=${encodeURIComponent(data.listPlace.cityKey)}` : "/"}
             className="font-semibold text-ink-soft underline underline-offset-2 hover:text-ink"
@@ -214,22 +216,30 @@ async function Firm({ params }: Props) {
             <ReportWrong firmId={firm.id} isDemo={isDemo} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className={h1}>{name}</h1>
-          <span className={`${pill} ${PILL_TONE.neutral}`}>
-            {SIZE_LABEL[firm.sizeLabel] ?? firm.sizeLabel}
-          </span>
-          <span className={`${pill} ${PILL_TONE[STATUS_TONE[status.statusKey] ?? "neutral"]}`}>
-            {status.detail}
-          </span>
-          <span className={`${pill} ${PILL_TONE[CALL_TONE[firm.callLabel] ?? "neutral"]}`}>
-            Call label: {CALL_LABEL[firm.callLabel] ?? firm.callLabel}
-          </span>
-          {data.places.length > 0 ? (
-            <span className="text-[13px] text-ink-soft">
-              {onCompaniesHouse ? "Office" : "Area"}: {data.places.join(", ")}
-            </span>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 max-lg:flex-col max-lg:flex-nowrap max-lg:items-stretch max-lg:gap-y-2.5">
+          <h1 className={`${h1} max-lg:text-balance`}>{name}</h1>
+          {/* From 1024px the list is not a box of its own: its tags sit in the line of the name. */}
+          <ul
+            aria-label="About this firm"
+            className="contents max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:gap-1.5"
+          >
+            <li className={`${pill} ${PILL_TONE.neutral}`}>
+              {SIZE_LABEL[firm.sizeLabel] ?? firm.sizeLabel}
+            </li>
+            <li
+              className={`${pill} ${PILL_TONE[STATUS_TONE[status.statusKey] ?? "neutral"]} ${TAG_WRAPS}`}
+            >
+              {status.detail}
+            </li>
+            <li className={`${pill} ${PILL_TONE[CALL_TONE[firm.callLabel] ?? "neutral"]}`}>
+              Call label: {CALL_LABEL[firm.callLabel] ?? firm.callLabel}
+            </li>
+            {data.places.length > 0 ? (
+              <li className={`text-[13px] text-ink-soft ${OFFICE_TAG}`}>
+                {onCompaniesHouse ? "Office" : "Area"}: {data.places.join(", ")}
+              </li>
+            ) : null}
+          </ul>
         </div>
         {!onCompaniesHouse ? (
           <p className={noteBox}>
@@ -291,7 +301,7 @@ async function Firm({ params }: Props) {
                     tabIndex={0}
                     className="relative divide-y divide-line-soft desk:min-h-0 desk:overflow-y-auto desk:px-5 desk:pt-5 desk:pb-3"
                   >
-                    <div className={`${part} space-y-2.5`}>
+                    <div className={`${part} space-y-2.5 max-lg:space-y-3`}>
                       <h2 id="call" className="sr-only">
                         Call
                       </h2>
@@ -322,11 +332,11 @@ async function Firm({ params }: Props) {
                           ) : null}
                         </h3>
                         {askFor.length > 0 ? (
-                          <ul className="mt-1 space-y-1">
+                          <ul className="mt-1 space-y-1 max-lg:mt-1.5 max-lg:space-y-1.5">
                             {askFor.map((person, index) => (
                               <li
                                 key={`${person.name}-${person.role}`}
-                                className="flex flex-wrap items-center gap-x-2"
+                                className="flex flex-wrap items-center gap-x-2 max-lg:gap-y-1"
                               >
                                 <span
                                   className={
@@ -351,11 +361,11 @@ async function Firm({ params }: Props) {
                       <div className={part}>
                         <h3 className={LABEL}>Why this firm</h3>
                         {clients !== null ? (
-                          <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
-                            <span className="font-display text-2xl font-bold tabular-nums">
+                          <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 max-lg:mt-1.5 max-lg:flex-nowrap">
+                            <span className="font-display text-2xl font-bold tabular-nums max-lg:flex-none">
                               {clients}
                             </span>
-                            <span className="inline-flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1 max-lg:min-w-0">
                               est. clients in Capzy&apos;s sectors
                               <InfoTip
                                 about="this estimate"
@@ -365,7 +375,7 @@ async function Firm({ params }: Props) {
                           </p>
                         ) : null}
                         {topSectors.length > 0 ? (
-                          <ul className="mt-1 flex flex-wrap gap-1.5">
+                          <ul className="mt-1 flex flex-wrap gap-1.5 max-lg:mt-2">
                             {topSectors.map(([sector, n]) => (
                               <li
                                 key={sector}
@@ -378,7 +388,7 @@ async function Firm({ params }: Props) {
                           </ul>
                         ) : null}
                         {tags.length > 0 ? (
-                          <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                          <ul className="mt-1.5 flex flex-wrap gap-1.5 max-lg:mt-2">
                             {tags.map((tag) => (
                               <li
                                 key={tag}
@@ -390,12 +400,14 @@ async function Firm({ params }: Props) {
                           </ul>
                         ) : null}
                         {saysSectors.length > 0 ? (
-                          <p className="mt-1">Says it works with: {saysSectors.join(", ")}</p>
+                          <p className="mt-1 max-lg:mt-2">
+                            Says it works with: {saysSectors.join(", ")}
+                          </p>
                         ) : null}
                       </div>
                     ) : null}
                   </div>
-                  <div className="mt-3 border-t border-line-soft pt-3 desk:mt-0 desk:flex-none desk:px-5 desk:pb-4">
+                  <div className="mt-3 border-t border-line-soft pt-3 max-lg:mt-4 max-lg:pt-4 desk:mt-0 desk:flex-none desk:px-5 desk:pb-4">
                     {blocked === "do_not_call" ? (
                       <p className={errorBox}>
                         Do not call: this number is on the official TPS / CTPS lists.
@@ -553,7 +565,7 @@ async function Firm({ params }: Props) {
                   History
                 </h2>
                 {data.history.length > 0 ? (
-                  <ul className="mt-2 space-y-1">
+                  <ul className="mt-2 space-y-1 max-lg:space-y-2.5">
                     {data.history.map((item, index) => (
                       <li key={index} className="flex flex-wrap items-center gap-x-2">
                         <span>
@@ -581,6 +593,10 @@ async function Firm({ params }: Props) {
 
 const UNREAD_SITE_NOTE =
   "This site blocks automated readers, so we could not confirm it belongs to this firm. Open it and check the address before using its phone number.";
+/** Below 1024px a tag with long words (a call-back date and name) may wrap inside itself, so it never pushes the page sideways. */
+const TAG_WRAPS = "max-lg:max-w-full max-lg:rounded-2xl max-lg:whitespace-normal";
+/** Below 1024px the office is a tag like the others. From 1024px it is the plain words it always was. */
+const OFFICE_TAG = `max-lg:inline-flex max-lg:items-center max-lg:border max-lg:border-line max-lg:bg-surface max-lg:px-2 max-lg:py-[3px] max-lg:text-xs max-lg:leading-4 max-lg:font-bold max-lg:text-ink-faint ${TAG_WRAPS}`;
 const LABEL = "text-xs font-bold tracking-[0.08em] text-leaf uppercase";
 const PHONE = "font-display text-2xl font-bold tracking-[-0.01em] tabular-nums select-all";
 
