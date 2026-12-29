@@ -44,13 +44,13 @@ export function LinesSkeleton({
   );
 }
 
-/** The Firms list: the title and the four fields, then the table with twenty rows of the real height. */
+/** The Firms list: the title and the three fields, then the table with twenty rows of the real height. */
 export function FirmsListSkeleton() {
   return (
     <Loading what="the list of firms" className="space-y-3">
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <p className={`${h1} mr-2 leading-9`}>Firms</p>
-        {["w-48", "w-28", "w-36", "w-40"].map((width, index) => (
+        {["w-48", "w-28", "w-36"].map((width, index) => (
           <span key={index} className={`block ${width}`}>
             <Skeleton className="mb-1.5 h-3.5 w-10" />
             <Skeleton className="h-9 w-full rounded-field" />
