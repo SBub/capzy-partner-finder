@@ -85,3 +85,18 @@ describe("the phone number on the firm page", () => {
     expect(buttons.filter((text) => /copy/i.test(text))).toEqual([]);
   });
 });
+
+describe("the tags under the firm name", () => {
+  it("are one list: size, status, call label and the office, in that order", async () => {
+    const html = await page();
+    const list = html.match(/<ul[^>]*aria-label="About this firm"[^>]*>(.*?)<\/ul>/)?.[1] ?? "";
+    const tags = [...list.matchAll(/<li[^>]*>(.*?)<\/li>/g)].map(([, inside]) =>
+      words(inside).replaceAll("|", ""),
+    );
+    expect(tags).toEqual(["Solo", "Do not contact", "Call label: Not checked", "Office: TEST 1AA"]);
+  });
+
+  it("the firm that asked us to stop keeps its notice in the panel", async () => {
+    expect(words(await page())).toContain("Do not contact: this firm asked us to stop.");
+  });
+});
