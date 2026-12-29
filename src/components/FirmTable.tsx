@@ -187,11 +187,15 @@ export function FirmTable({
       <TopBar pending={cityPending} />
       <div
         aria-busy={cityPending}
-        className={`overflow-hidden rounded-card border border-line-soft bg-surface transition-opacity ${cityPending ? "opacity-60" : ""}`}
+        className={`relative overflow-x-auto rounded-card border border-line-soft bg-surface transition-opacity ${cityPending ? "opacity-60" : ""}`}
       >
-        <table className="w-full table-fixed text-left text-[13px]">
+        <table className="w-full table-fixed text-left text-[13px] max-lg:min-w-[806px]">
           <colgroup>
-            {/* Fixed widths for everything but the firm, which takes what is left: the table never scrolls sideways. */}
+            {/*
+              Fixed widths for everything but the firm, which takes what is left. On a wide screen the table never
+              scrolls sideways. On a small one the whole table scrolls sideways inside its card, all columns
+              together, and its least width leaves the firm 170px: enough to read a name, and the next column shows.
+            */}
             <col className="w-11" />
             <col />
             <col className="w-[104px]" />
@@ -269,14 +273,15 @@ export function FirmTable({
             {shown.map((row) => (
               <tr
                 key={row.firmId}
-                className={`h-10 border-b border-stone-100 align-middle last:border-0 ${row.notesMissing ? "bg-amber-50" : ""}`}
+                className={`h-10 border-b border-stone-100 align-middle last:border-0 max-lg:h-11 ${row.notesMissing ? "bg-amber-50" : "bg-surface"}`}
               >
                 <td className={`${td} text-right leading-6 text-ink-soft tabular-nums`}>
                   {row.position}
                 </td>
                 <td className={td}>
-                  <div className="flex min-w-0 items-center gap-2 leading-6">
-                    <Link href={`/firms/${row.firmId}`} className={`${link} truncate`}>
+                  {/* A small screen shows the whole name, on as many lines as it needs, with the labels under it. */}
+                  <div className="flex min-w-0 items-center gap-2 leading-6 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-2 max-lg:leading-5">
+                    <Link href={`/firms/${row.firmId}`} className={`${link} lg:truncate`}>
                       {displayName(row.name)}
                     </Link>
                     {row.possibleDuplicate ? (
@@ -289,7 +294,7 @@ export function FirmTable({
                     {row.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="shrink-0 rounded-full border border-leaf/30 bg-mint px-1.5 text-[10px] leading-[14px] font-bold whitespace-nowrap text-leaf"
+                        className="shrink-0 rounded-full border border-leaf/30 bg-mint px-1.5 text-[10px] leading-[14px] font-bold whitespace-nowrap text-leaf max-lg:shrink max-lg:rounded-lg max-lg:whitespace-normal"
                       >
                         {tag}
                       </span>
