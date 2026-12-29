@@ -19,7 +19,7 @@ const SKIP_REASON: Record<string, string> = {
   firm_not_found: "firm not found",
 };
 const item =
-  "block w-full px-3 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-mint disabled:text-placeholder disabled:hover:bg-transparent";
+  "block w-full px-3 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-mint disabled:text-placeholder disabled:hover:bg-transparent pointer-coarse:py-3";
 const MAX_ROUNDS = 80;
 const IDLE_ROUNDS = 4;
 
@@ -166,7 +166,7 @@ export function SimulationControls({
           if (event.key === "Escape") setMenu(false);
         }}
       >
-        <div className="flex h-9 items-center justify-end gap-3">
+        <div className="flex h-9 items-center justify-end gap-3 pointer-coarse:h-11">
           <p
             className="flex items-center gap-2 text-[13px] whitespace-nowrap text-ink-soft"
             role="status"

@@ -290,7 +290,7 @@ export function CallScreen({
       type="button"
       aria-pressed={view === id}
       onClick={() => setView(id)}
-      className={`rounded-full px-3 py-1 text-[13px] font-semibold ${view === id ? "bg-ink text-white" : "text-ink hover:bg-mint"}`}
+      className={`rounded-full px-3 py-1 text-[13px] font-semibold pointer-coarse:px-4 pointer-coarse:py-2.5 ${view === id ? "bg-ink text-white" : "text-ink hover:bg-mint"}`}
     >
       {text}
     </button>
