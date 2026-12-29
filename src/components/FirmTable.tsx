@@ -13,12 +13,13 @@ import {
   type Sort,
   type SortKey,
 } from "./firm-sort";
+import { FirmsFilter } from "./FirmsFilter";
 import { FirmsToolbar } from "./FirmsToolbar";
 import { InfoTip } from "./InfoTip";
 import type { SimulationProgress } from "@/lib/learning/group";
 import { SimulationControls } from "./SimulationControls";
 import { displayName } from "./names";
-import { Select } from "./Select";
+import { Select, type SelectOption } from "./Select";
 import { PILL_TONE, STATUS_DOT, eyebrow, link } from "./ui";
 
 const STATUS_FILTER_LABEL: Record<StatusKey, string> = {
@@ -31,6 +32,17 @@ const STATUS_FILTER_LABEL: Record<StatusKey, string> = {
   not_interested: "Not interested",
   do_not_contact: "Do not contact",
 };
+
+const SIZE_OPTIONS: SelectOption[] = [
+  { value: "all", label: "All" },
+  { value: "solo", label: "Solo" },
+  { value: "small_team", label: "Small team" },
+  { value: "larger_firm", label: "Larger firm" },
+];
+const STATUS_OPTIONS: SelectOption[] = [
+  { value: "all", label: "All" },
+  ...STATUS_ORDER.map((key) => ({ value: key, label: STATUS_FILTER_LABEL[key] })),
+];
 
 const th = "px-3 py-2 font-bold";
 const td = "px-3 py-0";
@@ -121,34 +133,44 @@ export function FirmTable({
         cityKey={cityKey}
         cityLabel={cityLabel}
         startNav={startCityChange}
+        smallScreenFilter={
+          <FirmsFilter
+            key={cityKey}
+            cities={cities}
+            cityKey={cityKey}
+            size={size}
+            status={statusFilter}
+            sizeOptions={SIZE_OPTIONS}
+            statusOptions={STATUS_OPTIONS}
+            onSize={setSize}
+            onStatus={setStatusFilter}
+            shown={shown.length}
+            startNav={startCityChange}
+          />
+        }
         count={
           <p className="sr-only" role="status">
             Showing {shown.length} of {rows.length}
           </p>
         }
       >
-        <Select
-          label="Type"
-          className="w-28"
-          value={size}
-          onChange={setSize}
-          options={[
-            { value: "all", label: "All" },
-            { value: "solo", label: "Solo" },
-            { value: "small_team", label: "Small team" },
-            { value: "larger_firm", label: "Larger firm" },
-          ]}
-        />
-        <Select
-          label="Status"
-          className="w-36"
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={[
-            { value: "all", label: "All" },
-            ...STATUS_ORDER.map((key) => ({ value: key, label: STATUS_FILTER_LABEL[key] })),
-          ]}
-        />
+        {/* A wide screen keeps the two lists; a small screen has them in the Filter panel. */}
+        <div className="hidden lg:contents">
+          <Select
+            label="Type"
+            className="w-28"
+            value={size}
+            onChange={setSize}
+            options={SIZE_OPTIONS}
+          />
+          <Select
+            label="Status"
+            className="w-36"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={STATUS_OPTIONS}
+          />
+        </div>
         {simulation ? (
           <SimulationControls
             key={simulation.groupId}

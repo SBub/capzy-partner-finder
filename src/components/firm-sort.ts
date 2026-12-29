@@ -81,6 +81,11 @@ export function compareFirms(sort: Sort, a: SortRow, b: SortRow): number {
   return a.position - b.position;
 }
 
+/** How many of the two filters are on: what the "Filter" button of a small screen counts. The city is not a filter. */
+export function activeFilters(filters: { size: string; status: string }): number {
+  return (filters.size === "all" ? 0 : 1) + (filters.status === "all" ? 0 : 1);
+}
+
 /** The rows the table shows: those that pass both filters ("all" lets everything through), in the chosen order. */
 export function shownFirms<Row extends SortRow & Pick<FirmListRow, "sizeLabel">>(
   rows: Row[],
