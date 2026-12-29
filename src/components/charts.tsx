@@ -53,8 +53,12 @@ export function VersionLegend({ items }: { items: { label: string; color: string
  * ONE row geometry for every chart on the page, defined here and nowhere else: the label column, the track and
  * the value column have the same widths in every chart, so the 0, 50 and 100% lines sit at the same place down
  * the whole page. Every row is 28px high with a 14px bar; rows follow each other without extra gaps.
+ *
+ * Below 768px the three columns do not fit. There a row is three lines: the label, its numbers, and the bar
+ * across the whole width, so the scale is still the same in every chart.
  */
-const GRID = "grid grid-cols-[16rem_minmax(0,1fr)_15rem] items-center gap-x-3";
+const GRID = "items-center gap-x-3 md:grid md:grid-cols-[16rem_minmax(0,1fr)_15rem]";
+const SMALL_ROW = "max-md:flex max-md:flex-col max-md:pt-2";
 const ROW = "h-7";
 const BAR = "h-3.5";
 
@@ -120,11 +124,17 @@ export function RateBars({
     <div>
       <div aria-hidden="true" className={`${GRID} text-[13px]`}>
         {rows.map((row) => (
-          <div key={row.key} className="contents">
-            <div className={`flex ${ROW} min-w-0 items-center text-ink`} title={row.name}>
-              <span className="truncate">{row.label}</span>
+          <div key={row.key} className={`${SMALL_ROW} md:contents`}>
+            <div
+              className={`flex ${ROW} min-w-0 items-center text-ink max-md:h-auto`}
+              title={row.name}
+            >
+              <span className="md:truncate">{row.label}</span>
             </div>
-            <div title={`${row.name}: ${row.count} of ${row.total} ${unit}`}>
+            <div
+              className="max-md:order-last"
+              title={`${row.name}: ${row.count} of ${row.total} ${unit}`}
+            >
               <Track>
                 {row.count === 0 ? null : (
                   // Always the series' one solid colour. Too few calls is said in words beside the numbers, never by a tint.
@@ -136,7 +146,7 @@ export function RateBars({
               </Track>
             </div>
             <div
-              className={`flex ${ROW} min-w-0 items-center text-xs whitespace-nowrap text-ink-soft tabular-nums`}
+              className={`flex ${ROW} min-w-0 items-center text-xs whitespace-nowrap text-ink-soft tabular-nums max-md:h-auto`}
             >
               <span className="truncate">
                 <span className="font-semibold text-ink">{percent(row.count, row.total)}%</span> ·{" "}
@@ -148,29 +158,32 @@ export function RateBars({
           </div>
         ))}
       </div>
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <td />
-            <th scope="col">Share</th>
-            <th scope="col">Count</th>
-            <th scope="col">Of {unit}</th>
-            <th scope="col">Note</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              <th scope="row">{row.name}</th>
-              <td>{percent(row.count, row.total)}%</td>
-              <td>{row.count}</td>
-              <td>{row.total}</td>
-              <td>{row.tooFew ?? ""}</td>
+      {/* Inside a hidden box: a table on its own cannot be made 1px wide, and would widen the page on a phone. */}
+      <div className="sr-only">
+        <table>
+          <caption>{caption}</caption>
+          <thead>
+            <tr>
+              <td />
+              <th scope="col">Share</th>
+              <th scope="col">Count</th>
+              <th scope="col">Of {unit}</th>
+              <th scope="col">Note</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.key}>
+                <th scope="row">{row.name}</th>
+                <td>{percent(row.count, row.total)}%</td>
+                <td>{row.count}</td>
+                <td>{row.total}</td>
+                <td>{row.tooFew ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
