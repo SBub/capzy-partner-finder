@@ -8,11 +8,13 @@ const control =
  * Every button is one shape in one of three sizes, so two buttons side by side always match: give both the
  * same size and only the variant differs. "md" is the submit button on capzy.com/partners/apply (44px high,
  * 22px side padding, Sora 14px semibold); "sm" is field height, for toolbars; "xs" sits inside a line of text.
+ * Where the pointer is a finger ("pointer-coarse": phones and tablets) the two small sizes grow to about 44px,
+ * and so do the fields. A mouse sees no change.
  */
 const BUTTON_SIZE = {
   md: "h-11 px-[22px] text-sm",
-  sm: "h-9 px-4 text-[13px]",
-  xs: "h-7 px-2.5 text-xs",
+  sm: "h-9 px-4 text-[13px] pointer-coarse:h-11",
+  xs: "h-7 px-2.5 text-xs pointer-coarse:h-9",
 };
 const BUTTON_VARIANT = {
   /** Lime, filled: the main action. */
@@ -40,9 +42,9 @@ export const card = "rounded-card border border-line-soft bg-surface p-5";
  */
 const field =
   "block w-full rounded-field border border-line bg-surface text-[13px] leading-[19.5px] font-normal text-ink placeholder:text-placeholder outline-none transition-[border-color,box-shadow] duration-150 focus:border-leaf focus:ring-[3px] focus:ring-mint aria-invalid:border-danger aria-invalid:focus:ring-danger-bg disabled:bg-hairline disabled:text-placeholder";
-/** One-line field: 36px high, 12px side padding. */
-export const input = `${field} h-9 px-3 py-0`;
-export const textarea = `${field} min-h-20 resize-y px-3 py-2`;
+/** One-line field: 36px high, 12px side padding. For a finger: 44px high, and 16px text so a phone does not zoom in on focus. */
+export const input = `${field} h-9 px-3 py-0 pointer-coarse:h-11 pointer-coarse:text-base`;
+export const textarea = `${field} min-h-20 resize-y px-3 py-2 pointer-coarse:text-base`;
 /** Field label: 13px semibold, 7px above the field. */
 export const label = "mb-[7px] block text-[13px] leading-[19.5px] font-semibold text-ink";
 /** A checkbox or radio with its text: 12px gap, 13px semibold. */

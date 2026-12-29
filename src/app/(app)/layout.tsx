@@ -1,5 +1,6 @@
 import { AppLink as Link } from "@/components/AppLink";
 import { Suspense } from "react";
+import { HeaderMenu } from "@/components/HeaderMenu";
 import { signOutAction } from "@/lib/actions/auth";
 import { getSession } from "@/lib/auth/server";
 import { ROLE_LABEL } from "@/lib/auth/session";
@@ -16,7 +17,9 @@ async function Who() {
   );
 }
 
-const navLink = "rounded text-ink underline-offset-4 hover:text-leaf hover:underline";
+// In the small-screen menu every link is a full row, tall enough for a finger.
+const navLink =
+  "rounded text-ink underline-offset-4 hover:text-leaf hover:underline max-md:flex max-md:min-h-11 max-md:items-center";
 
 /**
  * "Script" in the menu, for a sales lead only: the page is where script changes are decided, and the page
@@ -55,34 +58,39 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
       <header className="border-b border-line-soft bg-surface">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 max-md:py-1.5">
           <span className="font-display text-lg font-extrabold tracking-[-0.03em] text-ink">
             Capzy partner finder
           </span>
-          <nav aria-label="Main" className="flex gap-5 text-[15px] font-semibold">
-            <Link href="/" className={navLink}>
-              Firms
-            </Link>
-            <Suspense fallback={null}>
-              <ScriptLink />
-            </Suspense>
-            <Link href="/results" className={navLink}>
-              Results
-            </Link>
-          </nav>
-          <div className="ml-auto flex items-center gap-3">
-            <Suspense fallback={null}>
-              <Who />
-            </Suspense>
-            <form action={signOutAction}>
-              <button
-                type="submit"
-                className="text-sm font-semibold text-leaf underline underline-offset-2 hover:text-leaf-strong"
-              >
-                Sign out
-              </button>
-            </form>
-          </div>
+          <HeaderMenu>
+            <nav
+              aria-label="Main"
+              className="flex gap-5 text-[15px] font-semibold max-md:flex-col max-md:gap-0 max-md:pt-1"
+            >
+              <Link href="/" className={navLink}>
+                Firms
+              </Link>
+              <Suspense fallback={null}>
+                <ScriptLink />
+              </Suspense>
+              <Link href="/results" className={navLink}>
+                Results
+              </Link>
+            </nav>
+            <div className="ml-auto flex items-center gap-3 max-md:ml-0 max-md:justify-between max-md:border-t max-md:border-line-soft max-md:pt-1">
+              <Suspense fallback={null}>
+                <Who />
+              </Suspense>
+              <form action={signOutAction}>
+                <button
+                  type="submit"
+                  className="text-sm font-semibold text-leaf underline underline-offset-2 hover:text-leaf-strong max-md:min-h-11"
+                >
+                  Sign out
+                </button>
+              </form>
+            </div>
+          </HeaderMenu>
         </div>
         {/* The one statement about simulation, on every screen. The pages themselves do not repeat it. */}
         <div className="border-t border-line-soft bg-page">

@@ -19,7 +19,7 @@ const SKIP_REASON: Record<string, string> = {
   firm_not_found: "firm not found",
 };
 const item =
-  "block w-full px-3 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-mint disabled:text-placeholder disabled:hover:bg-transparent";
+  "block w-full px-3 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-mint disabled:text-placeholder disabled:hover:bg-transparent pointer-coarse:py-3";
 const MAX_ROUNDS = 80;
 const IDLE_ROUNDS = 4;
 
@@ -166,13 +166,15 @@ export function SimulationControls({
           if (event.key === "Escape") setMenu(false);
         }}
       >
-        <div className="flex h-9 items-center justify-end gap-3">
+        <div className="flex h-9 items-center justify-end gap-3 pointer-coarse:h-11">
           <p
             className="flex items-center gap-2 text-[13px] whitespace-nowrap text-ink-soft"
             role="status"
           >
             {started || busy ? (
-              <span>
+              // On a small screen the sentence is for screen readers only: it does not fit beside the Filter
+              // button. A run that is at work shows its count on the button there.
+              <span className="max-lg:sr-only">
                 {progress.withResult} of {progress.total} simulated calls done
               </span>
             ) : null}
@@ -200,6 +202,9 @@ export function SimulationControls({
                 className="size-3 animate-spin rounded-full border-2 border-line-strong border-t-leaf motion-reduce:animate-none"
               />
               Simulating
+              <span aria-hidden="true" className="tabular-nums lg:hidden">
+                {progress.withResult}/{progress.total}
+              </span>
             </button>
           ) : (
             <button

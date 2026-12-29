@@ -17,8 +17,6 @@ export type AnalyticsEvents = {
   source_link_opened: { firm_id: string; fact_key: string; source: string };
   script_copied: { firm_id: string; script_version: number };
   doubt_opened: { firm_id: string; doubt_id: string; script_version: number };
-  /** A phone number was copied on the firm page. The number itself is never sent. */
-  phone_copied: { firm_id: string };
   /** recording is "not_asked" when the call starts: the question is asked during the call. */
   call_started: {
     firm_id: string;
@@ -73,7 +71,6 @@ export const EVENT_NAMES: readonly AnalyticsEvent[] = [
   "notes_missing_shown",
   "firm_reported_wrong",
   "checks_run",
-  "phone_copied",
   "suggestion_decided",
   "list_simulated",
   "suggestion_opened",

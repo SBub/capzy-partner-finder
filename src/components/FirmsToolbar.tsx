@@ -112,7 +112,7 @@ function CityCombobox({
             type="button"
             tabIndex={-1}
             aria-label="Show saved cities"
-            className="absolute right-1 bottom-1 flex size-7 items-center justify-center rounded-full text-ink-soft hover:text-ink"
+            className="absolute right-1 bottom-1 flex size-7 pointer-coarse:bottom-2 items-center justify-center rounded-full text-ink-soft hover:text-ink"
             onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => {
               setOpen(!open);
@@ -143,7 +143,7 @@ function CityCombobox({
                   id={`${id}-option-${index}`}
                   role="option"
                   aria-selected={index === active}
-                  className={`cursor-pointer px-3 py-1.5 text-[13px] ${index === active ? "bg-mint" : "hover:bg-mint"} ${city.cityKey === cityKey ? "font-semibold" : ""}`}
+                  className={`cursor-pointer px-3 py-1.5 text-[13px] pointer-coarse:py-3 pointer-coarse:text-sm ${index === active ? "bg-mint" : "hover:bg-mint"} ${city.cityKey === cityKey ? "font-semibold" : ""}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pick(city)}
                 >
@@ -180,7 +180,11 @@ function CityCombobox({
   );
 }
 
-/** The one row above the list: title, city, the filters (children) and the count. */
+/**
+ * The one row above the list: title, city, the filters (children) and the count.
+ * With `smallScreenFilter` (the list is shown) a small screen gets that one button instead of the City box,
+ * and the title names the city, so the city stays on screen while the panel is closed.
+ */
 export function FirmsToolbar({
   cities,
   cityKey,
@@ -188,6 +192,7 @@ export function FirmsToolbar({
   count,
   children,
   startNav,
+  smallScreenFilter,
 }: {
   cities: City[];
   cityKey: string;
@@ -195,17 +200,23 @@ export function FirmsToolbar({
   count?: ReactNode;
   children?: ReactNode;
   startNav?: TransitionStartFunction;
+  smallScreenFilter?: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-      <h1 className={`${h1} mr-2 leading-9`}>Firms</h1>
-      <CityCombobox
-        key={cityKey}
-        cities={cities}
-        cityKey={cityKey}
-        cityLabel={cityLabel}
-        startNav={startNav}
-      />
+      <h1 className={`${h1} mr-2 leading-9 ${smallScreenFilter ? "max-lg:basis-full" : ""}`}>
+        Firms{smallScreenFilter ? <span className="lg:hidden"> in {cityLabel}</span> : null}
+      </h1>
+      <div className={smallScreenFilter ? "hidden lg:contents" : "contents"}>
+        <CityCombobox
+          key={cityKey}
+          cities={cities}
+          cityKey={cityKey}
+          cityLabel={cityLabel}
+          startNav={startNav}
+        />
+      </div>
+      {smallScreenFilter}
       {children}
       {count}
     </div>

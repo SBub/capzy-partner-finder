@@ -68,8 +68,8 @@ describe("a usage event sent by the browser", () => {
 
   it("starts PostHog once, under the anonymous id of the cookie", async () => {
     const { track, initAnalytics } = await load();
-    track("phone_copied", { firm_id: ANON });
-    track("phone_copied", { firm_id: ANON });
+    track("script_copied", { firm_id: ANON, script_version: 1 });
+    track("script_copied", { firm_id: ANON, script_version: 1 });
     expect(initAnalytics()).toBe(true);
     expect(started).toHaveLength(1);
     expect(started[0].key).toBe("test-only-key");
@@ -115,7 +115,7 @@ describe("a usage event sent by the browser", () => {
   it("is not sent when no key is set, and never tries again", async () => {
     vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "");
     const { track, initAnalytics } = await load();
-    track("phone_copied", { firm_id: ANON });
+    track("script_copied", { firm_id: ANON, script_version: 1 });
     vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "test-only-key");
     expect(initAnalytics()).toBe(false);
     expect(started).toEqual([]);
@@ -125,11 +125,11 @@ describe("a usage event sent by the browser", () => {
   it("is not sent before sign-in, and starts with the next event once the cookie is there", async () => {
     page("other=1");
     const { track } = await load();
-    track("phone_copied", { firm_id: ANON });
+    track("script_copied", { firm_id: ANON, script_version: 1 });
     expect(started).toEqual([]);
     expect(sent).toEqual([]);
     page(`pf_aid=${ANON}`);
-    track("phone_copied", { firm_id: ANON });
+    track("script_copied", { firm_id: ANON, script_version: 1 });
     expect(sent).toHaveLength(1);
   });
 
@@ -148,7 +148,7 @@ describe("a usage event sent by the browser", () => {
     page(`pf_aid=${ANON}`);
     initFails = true;
     const { track, initAnalytics } = await load();
-    expect(() => track("phone_copied", { firm_id: ANON })).not.toThrow();
+    expect(() => track("script_copied", { firm_id: ANON, script_version: 1 })).not.toThrow();
     initFails = false;
     expect(initAnalytics()).toBe(false);
     expect(sent).toEqual([]);

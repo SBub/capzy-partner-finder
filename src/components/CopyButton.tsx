@@ -57,26 +57,3 @@ export function CopyScriptButton({
     </span>
   );
 }
-
-/** Copies a phone number so the salesperson can dial it on their own phone. The tool never dials. */
-export function CopyPhoneButton({ phone, firmId }: { phone: string; firmId: string }) {
-  const { setState, message } = useCopied();
-  return (
-    <span className="inline-flex items-center gap-2">
-      <button
-        type="button"
-        className={`${btn} px-2.5 py-0.5 text-xs`}
-        onClick={async () => {
-          const ok = await copy(phone);
-          setState(ok ? "copied" : "failed");
-          if (ok) track("phone_copied", { firm_id: firmId }); // the number is never sent
-        }}
-      >
-        Copy<span className="sr-only"> phone number</span>
-      </button>
-      <span role="status" className="text-xs text-stone-700">
-        {message}
-      </span>
-    </span>
-  );
-}
