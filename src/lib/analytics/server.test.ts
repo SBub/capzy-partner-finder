@@ -67,7 +67,10 @@ describe("a usage event sent by the server", () => {
 
   it("is not sent before the response is done", async () => {
     const { trackServer } = await import("./server");
-    await trackServer("phone_copied", { firm_id: "0b0f4a52-1111-4222-8333-444455556666" });
+    await trackServer("script_copied", {
+      firm_id: "0b0f4a52-1111-4222-8333-444455556666",
+      script_version: 1,
+    });
     expect(sent).toEqual([]);
     expect(afterResponse).toHaveLength(1);
   });

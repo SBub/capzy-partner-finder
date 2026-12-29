@@ -2,7 +2,7 @@ import { AppLink as Link } from "@/components/AppLink";
 import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { CallForm, ReportWrong } from "@/components/CallForms";
-import { CopyPhoneButton, CopyScriptButton } from "@/components/CopyButton";
+import { CopyScriptButton } from "@/components/CopyButton";
 import { FactSourceCell, PrepRow, PrepTable, safeUrl } from "@/components/Facts";
 import type { Fill } from "@/components/fill";
 import { ScriptPanel } from "@/components/Script";
@@ -300,21 +300,16 @@ async function Firm({ params }: Props) {
                         <Suspense
                           fallback={
                             webPhone ? (
-                              <PhoneLine phone={webPhone} firmId={firm.id} />
+                              <PhoneLine phone={webPhone} />
                             ) : (
                               <p className="text-xs text-ink-soft">Loading the number</p>
                             )
                           }
                         >
-                          <CallPhones
-                            listing={listing}
-                            webPhone={webPhone}
-                            firmId={firm.id}
-                            fallback={noPhone}
-                          />
+                          <CallPhones listing={listing} webPhone={webPhone} fallback={noPhone} />
                         </Suspense>
                       ) : webPhone ? (
-                        <PhoneLine phone={webPhone} firmId={firm.id} />
+                        <PhoneLine phone={webPhone} />
                       ) : (
                         noPhone
                       )}
@@ -609,8 +604,8 @@ async function googleListing(placeId: string): Listing {
 
 type Listing = Promise<{ phone: string | null; mapsUrl: string | null }>;
 
-/** One number to read or copy. The optional tag says in two words where it is from. */
-function PhoneLine({ phone, firmId, tag }: { phone: string; firmId: string; tag?: string }) {
+/** One number to read, as plain text: the tool never dials. The optional tag says in two words where it is from. */
+function PhoneLine({ phone, tag }: { phone: string; tag?: string }) {
   return (
     <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className={PHONE}>{phone}</span>
@@ -619,7 +614,6 @@ function PhoneLine({ phone, firmId, tag }: { phone: string; firmId: string; tag?
           {tag}
         </span>
       ) : null}
-      <CopyPhoneButton phone={phone} firmId={firmId} />
     </p>
   );
 }
@@ -631,21 +625,19 @@ function PhoneLine({ phone, firmId, tag }: { phone: string; firmId: string; tag?
 async function CallPhones({
   listing,
   webPhone,
-  firmId,
   fallback,
 }: {
   listing: Listing;
   webPhone: string | null;
-  firmId: string;
   fallback: ReactNode;
 }) {
   const phones = phonesToShow(webPhone, await listing);
   if (phones.length === 0) return fallback;
-  if (phones.length === 1) return <PhoneLine phone={phones[0].phone} firmId={firmId} />;
+  if (phones.length === 1) return <PhoneLine phone={phones[0].phone} />;
   return (
     <div className="space-y-1">
       {phones.map((item) => (
-        <PhoneLine key={item.tag} phone={item.phone} firmId={firmId} tag={item.tag} />
+        <PhoneLine key={item.tag} phone={item.phone} tag={item.tag} />
       ))}
     </div>
   );
