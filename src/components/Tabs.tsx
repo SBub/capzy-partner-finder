@@ -63,7 +63,7 @@ export function Tabs({ label, tabs }: { label: string; tabs: TabItem[] }) {
               aria-selected={selected}
               aria-controls={`panel-${tab.id}`}
               tabIndex={selected ? 0 : -1}
-              className={`-mb-px rounded-t-md border-b-2 px-3 py-2 font-display text-sm font-semibold ${selected ? "border-leaf text-ink" : "border-transparent text-ink-soft hover:text-ink"}`}
+              className={`-mb-px rounded-t-md border-b-2 px-3 py-2 font-display text-sm font-semibold pointer-coarse:py-3 ${selected ? "border-leaf text-ink" : "border-transparent text-ink-soft hover:text-ink"}`}
               onClick={() => choose(tab.id)}
               onKeyDown={onKeyDown}
             >

@@ -112,7 +112,7 @@ function CityCombobox({
             type="button"
             tabIndex={-1}
             aria-label="Show saved cities"
-            className="absolute right-1 bottom-1 flex size-7 items-center justify-center rounded-full text-ink-soft hover:text-ink"
+            className="absolute right-1 bottom-1 flex size-7 pointer-coarse:bottom-2 items-center justify-center rounded-full text-ink-soft hover:text-ink"
             onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => {
               setOpen(!open);
@@ -143,7 +143,7 @@ function CityCombobox({
                   id={`${id}-option-${index}`}
                   role="option"
                   aria-selected={index === active}
-                  className={`cursor-pointer px-3 py-1.5 text-[13px] ${index === active ? "bg-mint" : "hover:bg-mint"} ${city.cityKey === cityKey ? "font-semibold" : ""}`}
+                  className={`cursor-pointer px-3 py-1.5 text-[13px] pointer-coarse:py-3 pointer-coarse:text-sm ${index === active ? "bg-mint" : "hover:bg-mint"} ${city.cityKey === cityKey ? "font-semibold" : ""}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pick(city)}
                 >
